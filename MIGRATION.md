@@ -352,7 +352,8 @@ Not needed for the lights to work. Reviewed 2026-11-30; decisions noted on each.
   big GIFs. The website would also stop showing "Dead" during a long load.
 - **Website** (later): the Options page's Brightness slider and Pattern/Colour buttons do nothing
   yet; image mode has no button; `assets/dark-bootstrap/` (8.4 MB) and `assets/backup/` are unused.
-- **Tidy `network.cfg`:** its `[phue]` section is unused since Hue support was removed.
+- [x] **Tidy `network.cfg`** (2026-11-30): removed the `[phue]` section, unused since Hue support
+  was removed (the old file is `network.cfg.old` on the Pi).
 - [x] **`config.json` out of git** (2026-11-30): the website rewrites it, so it kept showing as
   changed and would have blocked a `git pull` that touched it. It's now gitignored; the repo has
   `config.example.json`, which `install-lights.sh` / `install-website.sh` copy to `config.json`
