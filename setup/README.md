@@ -10,7 +10,7 @@ day; [MIGRATION.md](../MIGRATION.md) records why things are the way they are.
 | [led-strips.service](led-strips.service) | `/etc/systemd/system/led-strips.service` | Runs the lights at boot (see below) |
 | [base-system.sh](base-system.sh) | run once with `sudo` | Updates, SSH keys only, firewall |
 | [REBUILD.md](REBUILD.md) | | Step-by-step rebuild from a blank SD card |
-| [install-lights.sh](install-lights.sh) | run with `sudo` (twice on a new Pi) | Sound card (`config.txt`, mixer), Python venv, the lights service |
+| [install-lights.sh](install-lights.sh) | run with `sudo` (twice on a new Pi) | Sound card (`config.txt`, mixer), Python venv, `config.json` from the example, the lights service |
 | [install-website.sh](install-website.sh) | run once with `sudo` | Apache + PHP and the website's access (see below) |
 | [apache/led-site.conf](apache/led-site.conf) | `/etc/apache2/sites-available/led-site.conf` | The website: folder, what's hidden, logs |
 | [apache/zz-led-site.conf](apache/zz-led-site.conf) | `/etc/apache2/conf-available/zz-led-site.conf` | Hides the Apache version |
@@ -141,8 +141,12 @@ the lights.
 The `.git` folder, `README.md`, `.py` files and `lib.php` are never served (404), and there
 are no folder listings.
 
-Clicking a mode button rewrites `config.json`, so `git status` in `/opt/led_strips` shows it
-as changed whenever the live settings differ from the repo. That's expected.
+Clicking a mode button rewrites `config.json`. That file isn't in git (it's gitignored), so the
+website's changes never show up in `git status` or get in the way of a `git pull`. The starting
+settings are in `config.example.json`, which `install-lights.sh` (or `install-website.sh`)
+copies to `config.json` if it doesn't exist yet. If you change the example, copy the settings
+you want into the live `config.json` by hand (or with `set_config.py`). If you add a new
+setting to the code, add it to both: `set_config.py` only changes settings already in the file.
 
 ## Base system (SSH and firewall)
 

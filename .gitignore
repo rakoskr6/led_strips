@@ -115,6 +115,8 @@ ENV/
 
 # local files
 network.cfg
+# live settings, made from config.example.json
+config.json
 *.old
 
 # temporary files written while saving status.log / config.json

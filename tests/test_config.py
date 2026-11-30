@@ -21,7 +21,7 @@ class ConfigFileTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.path = os.path.join(self.tmp, 'config.json')
-        shutil.copy(os.path.join(REPO, 'config.json'), self.path)
+        shutil.copy(os.path.join(REPO, 'config.example.json'), self.path)
         self.config_file = li.ConfigFile(self.path)
 
     def tearDown(self):
@@ -37,10 +37,17 @@ class ConfigFileTest(unittest.TestCase):
         raw.update(changes)
         self.write(json.dumps(raw))
 
-    def test_repo_config_loads(self):
-        values = self.config_file.reload()
+    def test_example_config_loads(self):
+        with self.assertNoLogs('led_strips', 'WARNING'):
+            values = self.config_file.reload()
         self.assertIn(values['mode'], li.MODES)
         self.assertIsInstance(values['runner_speed'], int)
+
+    def test_example_config_has_every_setting(self):
+        # set_config.py only changes settings already in the file, so a config.json
+        # copied from the example must list them all.
+        with open(self.path) as fd:
+            self.assertEqual(set(json.load(fd)), set(li.DEFAULT_CONFIG))
 
     def test_text_numbers_and_bools_are_converted(self):
         self.update(runner_speed='3', shimmer='false', amplitude='0.5')
@@ -80,7 +87,7 @@ class SetConfigTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.path = os.path.join(self.tmp, 'config.json')
-        shutil.copy(os.path.join(REPO, 'config.json'), self.path)
+        shutil.copy(os.path.join(REPO, 'config.example.json'), self.path)
         patcher = mock.patch.object(set_config, 'CONFIG_FILE', self.path)
         patcher.start()
         self.addCleanup(patcher.stop)

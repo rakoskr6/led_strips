@@ -30,6 +30,8 @@ systemctl reload apache2
 echo "== 3/4 What the website (www-data) may do =="
 # Read status.log and write config.json; everything else stays krakos's and read-only.
 # setgid on the folder: files replaced there (status.log, config.json) keep group www-data.
+# config.json isn't in git; make it from the example if install-lights.sh hasn't yet
+[ -f "$LED/config.json" ] || sudo -u "$(stat -c %U "$LED")" cp "$LED/config.example.json" "$LED/config.json"
 chgrp www-data "$LED" "$LED/config.json"
 chmod 2755 "$LED"
 chmod 664 "$LED/config.json"

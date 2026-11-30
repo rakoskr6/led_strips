@@ -21,8 +21,8 @@ def run_lights(config_changes, silent=False):
     """Run the main loop for FRAMES frames in a scratch copy of the repo files."""
     work = tempfile.mkdtemp()
     try:
-        for name in ('config.json', 'colorsettings.txt'):
-            shutil.copy(os.path.join(REPO, name), work)
+        shutil.copy(os.path.join(REPO, 'config.example.json'), os.path.join(work, 'config.json'))
+        shutil.copy(os.path.join(REPO, 'colorsettings.txt'), work)
         shutil.copytree(os.path.join(REPO, 'images'), os.path.join(work, 'images'))
         config_path = os.path.join(work, 'config.json')
         with open(config_path) as fd:

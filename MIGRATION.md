@@ -338,23 +338,27 @@ On the router and DNS:
 - [ ] SSH is the one other open port (step 5b); nothing else should answer on the home IP
 
 ## After the migration (optional improvements)
-Not needed for the lights to work; roughly in order of value.
-- **Back up the SD card** once 5a is finished (a full image, e.g. with Raspberry Pi Imager or
-  `dd` from another machine). A dead card then means a short restore instead of this whole list.
-- **Turn off Bluetooth** (`dtoverlay=disable-bt` in `config.txt`, `sudo systemctl disable --now
-  bluetooth`): unused, and the last wireless way in. Also unused: `wpa_supplicant` (no Wi-Fi) and
-  `cloud-init` (first-boot setup).
-- **Make the Arduino link self-correcting.** It still finds frames only by counting bytes, so any
-  lost byte (a USB hiccup, a serial timeout) leaves it out of step until the next resync. A start
-  marker on each frame, or the Arduino answering "ready" after each `show()`, would recover in one
-  frame and could replace the 2 s resync wait. Needs the Arduino reflashed (`arduino_code/`).
-- **Load images without pausing the lights:** load in a background thread, or shrink the big
-  GIFs. The website would also stop showing "Dead" during a long load.
-- **Write `status.log` to memory** (`/run`) instead of the SD card: it's rewritten every second.
-- **Replace the 2048-bit RSA SSH key** (`rsa-key-20261123`) with an Ed25519 one when convenient.
-- **Website:** the Options page's Brightness slider and Pattern/Colour buttons do nothing yet;
-  image mode has no button; `assets/dark-bootstrap/` (8.4 MB) and `assets/backup/` are unused.
+Not needed for the lights to work. Reviewed 2026-11-30; decisions noted on each.
+- **Back up what isn't in git:** `network.cfg` and `/etc/namecheap-ddns.conf`, copied to a PC
+  with `scp`. `authorized_keys` isn't kept (set up again on a rebuild). A full SD card image is
+  optional on top of [setup/REBUILD.md](setup/REBUILD.md).
+- **Bluetooth:** decided to leave it on (unused, but not worth the change).
+- **Make the Arduino link self-correcting** (later; not during the Christmas season). It still
+  finds frames only by counting bytes, so any lost byte (a USB hiccup, a serial timeout) leaves it
+  out of step until the next resync. A start marker on each frame, or the Arduino answering
+  "ready" after each `show()`, would recover in one frame and could replace the 2 s resync wait.
+  Needs the Arduino reflashed (`arduino_code/`); keep the current firmware to roll back to.
+- **Load images without pausing the lights** (later): load in a background thread, or shrink the
+  big GIFs. The website would also stop showing "Dead" during a long load.
+- **Website** (later): the Options page's Brightness slider and Pattern/Colour buttons do nothing
+  yet; image mode has no button; `assets/dark-bootstrap/` (8.4 MB) and `assets/backup/` are unused.
 - **Tidy `network.cfg`:** its `[phue]` section is unused since Hue support was removed.
+- [x] **`config.json` out of git** (2026-11-30): the website rewrites it, so it kept showing as
+  changed and would have blocked a `git pull` that touched it. It's now gitignored; the repo has
+  `config.example.json`, which `install-lights.sh` / `install-website.sh` copy to `config.json`
+  when it's missing. The Pi's live `config.json` stayed where it was.
+- Skipped: writing `status.log` to `/run` (ext4 batches the writes; little SD wear), and
+  replacing the 2048-bit RSA SSH key (still secure).
 
 ## Open questions
 - Who should be able to control the lights: only invited people, or anyone who visits?

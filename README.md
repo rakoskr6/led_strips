@@ -11,7 +11,8 @@ network can follow along.
 | File | What it is |
 | --- | --- |
 | `led_interface.py` | The main program |
-| `config.json` | Settings, re-read every frame. Change them with `set_config.py <key> <value>` |
+| `config.json` | Settings, re-read every frame. Change them with `set_config.py <key> <value>`. Not in git: it's made from `config.example.json` |
+| `config.example.json` | The starting settings, copied to `config.json` on a new Pi |
 | `colorsettings.txt` | The two custom colours (first two lines, `r,g,b` from 0 to 1) |
 | `network.cfg` | Pixelblaze addresses (not in git, see below) |
 | `status.log` | Written every second with the PID and time, so the website can tell it's running |
@@ -43,6 +44,13 @@ Install the Python packages from apt and create a venv that can see them:
 ```sh
 sudo apt install python3-venv python3-numpy python3-scipy python3-pil python3-serial python3-websocket python3-pyaudio
 python3 -m venv --system-site-packages /opt/led_strips/venv
+```
+
+The live settings file isn't in git (the website changes it all the time); start it
+from the example. [setup/install-lights.sh](setup/install-lights.sh) does this for you.
+
+```sh
+cp /opt/led_strips/config.example.json /opt/led_strips/config.json
 ```
 
 Sound card: the Audio Injector's overlay ships with Raspberry Pi OS, so the old

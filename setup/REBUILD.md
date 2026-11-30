@@ -11,7 +11,7 @@ If you have a recent image of the SD card, restoring that is faster. Use this wh
 | What | Where it lived | If it's lost |
 |---|---|---|
 | `network.cfg` (Pixelblaze addresses) | `/opt/led_strips/network.cfg` | Write a new one (format in [../README.md](../README.md)) |
-| Live `config.json` settings | `/opt/led_strips/config.json` | The repo's copy works; re-pick settings on the website |
+| Live `config.json` settings | `/opt/led_strips/config.json` | `install-lights.sh` makes a new one from `config.example.json`; re-pick settings on the website |
 | Dynamic DNS password | `/etc/namecheap-ddns.conf` | Namecheap → Advanced DNS → Dynamic DNS shows it (or refresh it) |
 | Your SSH public keys | `~/.ssh/authorized_keys` | Imager adds your PC's key; add the phone's and any others again |
 | GitHub key for the Pi | `~/.ssh/id_ed25519` | Make a new one (step 2) and add it to GitHub |
@@ -41,7 +41,8 @@ sudo mkdir -p /opt/led_strips && sudo chown "$USER": /opt/led_strips
 git clone git@github.com:rakoskr6/led_strips.git /opt/led_strips
 ```
 
-Then copy `network.cfg` (and `config.json` if you kept it) into `/opt/led_strips`.
+Then copy `network.cfg` (and `config.json` if you kept it) into `/opt/led_strips`. Without a
+kept `config.json`, step 4 makes one from `config.example.json`.
 
 ## 3. Base system: updates, SSH, firewall
 

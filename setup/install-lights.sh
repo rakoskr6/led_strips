@@ -80,6 +80,12 @@ else
 fi
 sudo -u "$OWNER" "$LED/venv/bin/python" -c 'import numpy, scipy, PIL, serial, websocket, pyaudio' \
     && echo "all Python packages import"
+if [ -f "$LED/config.json" ]; then
+    echo "config.json already there"
+else
+    sudo -u "$OWNER" cp "$LED/config.example.json" "$LED/config.json"
+    echo "created config.json from config.example.json"
+fi
 [ -f "$LED/network.cfg" ] || echo "NOTE: copy network.cfg (Pixelblaze addresses) into $LED; it isn't in git"
 
 echo "== 5/5 led-strips service =="

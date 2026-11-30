@@ -8,7 +8,7 @@ from support import REPO
 
 TEXT_FILES = (glob.glob(os.path.join(REPO, '*.py')) + glob.glob(os.path.join(REPO, '*.sh'))
               + glob.glob(os.path.join(REPO, 'tests', '*.py'))
-              + [os.path.join(REPO, name) for name in ('config.json', 'colorsettings.txt', 'README.md',
+              + [os.path.join(REPO, name) for name in ('config.example.json', 'colorsettings.txt', 'README.md',
                                                       'requirements.in', '.gitignore', '.gitattributes')])
 
 
