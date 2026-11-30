@@ -21,10 +21,11 @@ details are deliberately left out. They live in `network.cfg` and on the old car
 - Step 4 done: the lights run as `led-strips.service` (systemd), enabled at boot.
 - Step 5 done: Apache + PHP serve the site to the home network; actions are POST + CSRF token
   and start/stop goes through systemd. Checked from a browser on another device.
+- **To rebuild from scratch, follow [setup/REBUILD.md](setup/REBUILD.md).**
 - Step 5a (hands-on checks) mostly done: music drives the lights, the Pixelblazes work, and the
   shifted-colours / flicker bug on the Arduino strips is fixed. **Left:** a reboot, a look at the
-  lights with music and in image mode after the fix, comparing `config.json` with the old card,
-  then merging to `master`. See step 5a and "After the migration".
+  lights with music and in image mode after the fix, and comparing `config.json` with the old
+  card. Merged to `master`. See step 5a and "After the migration".
 - Step 5b done: SSH reachable from the internet on port 22 by key (checked from a phone on
   mobile data), with rate limits and penalties; dynamic DNS keeps the name current.
 - **Deferred:** the website on the internet (step 6).
@@ -301,7 +302,7 @@ Left as they were (not part of the migration):
 - [ ] `led_solid.py`: optional now (the red test covered the strips). Stop the service first.
 - [ ] Compare `config.json` with the old Pi's live copy (on the old card at
       `/home/pi/led_strips/config.json`) and carry over any settings worth keeping
-- [ ] Then merge `python3-conversion` into `master`
+- [x] Merged `python3-conversion` into `master` (2026-11-30); the Pi now runs `master`
 
 ### 5b. SSH from the internet (done 2026-11-25)
 Chosen over Tailscale: the router forwards port 22 to the Pi's port 22. (A random high
