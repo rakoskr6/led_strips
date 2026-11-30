@@ -68,24 +68,46 @@ class StopRun(Exception):
     """Raised by the fake serial port to end led_interface.run()."""
 
 
-def fake_serial_class(frames_wanted, writes, open_kwargs):
-    """A serial.Serial replacement that records (time, bytes) for each write."""
+def fake_serial_class(frames_wanted, writes, open_kwargs, protocol=2):
+    """A serial.Serial replacement that records (time, bytes) for each write.
+
+    It introduces itself like the real firmware for `protocol`, and in protocol 2
+    answers every message with the ACK byte.
+    """
 
     class FakeSerial:
         def __init__(self, port, baud, **kwargs):
             open_kwargs.append(dict(kwargs, port=port, baud=baud))
+            second = b'protocol 2\r\n' if protocol == 2 else b'1501\r\n'
+            self.lines = [b'Program Started\r\n', second]
+            self.acks = 0
+            self.timeout = kwargs.get('timeout')
 
         def readline(self):
-            return b'Program Started\r\n'
+            return self.lines.pop(0) if self.lines else b''
 
         def write(self, data):
             writes.append((time.monotonic(), bytes(data)))
             if len(writes) > frames_wanted:
                 raise StopRun()
+            if protocol == 2:
+                self.acks += 1
             return len(data)
+
+        def read(self, size=1):
+            got = min(size, self.acks)
+            self.acks -= got
+            return b'K' * got
+
+        @property
+        def in_waiting(self):
+            return self.acks
 
         def flush(self):
             pass
+
+        def reset_input_buffer(self):
+            self.acks = 0
 
         def reset_output_buffer(self):
             pass

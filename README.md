@@ -18,7 +18,7 @@ network can follow along.
 | `status.log` | Written every second with the PID and time, so the website can tell it's running |
 | `map.py` | Where each LED sits on the tree, used for image mode |
 | `images/` | Pictures and GIFs for image mode |
-| `arduino_code/` | FastLED firmware for the Arduino Mega |
+| `arduino_code/` | FastLED firmware for the Arduino Mega; build and flash it with `make` / `make upload` (see [setup/README.md](setup/README.md#the-arduino-firmware)) |
 | `pixelblaze.js` | Pattern that runs on the Pixelblazes |
 | `led_solid.py` | Hardware test that fades the whole strip |
 | `website_*_volume.sh` | Get and set the input volume (used by the website) |

@@ -95,12 +95,61 @@ sudo systemctl restart led-strips       # if it was already running
 
 - **Lights off, service "active (running)":** the program is up but something it talks to
   isn't. Look at `journalctl -u led-strips -b` for Pixelblaze timeouts, serial write
-  timeouts ("resyncing the Arduino") or "Waiting for audio" (no sound on line-in).
+  timeouts, "not acknowledged by the Arduino" or "Waiting for audio" (no sound on line-in).
+- **Wrong or shifted colours on the Arduino strips:** check the log says
+  "Arduino firmware uses protocol 2". If it says 1, the Arduino has the old firmware back
+  (see [The Arduino firmware](#the-arduino-firmware)).
 - **Service "activating (auto-restart)" over and over:** the program keeps crashing.
   The journal shows why. An unplugged Arduino looks like this, and it recovers by itself
   once the Arduino is back.
 - **Service "inactive (dead)":** someone stopped it, or it isn't enabled. Run
   `sudo systemctl start led-strips`, and `systemctl is-enabled led-strips` to check boot.
+
+## The Arduino firmware
+
+The Arduino Mega runs [arduino_code/led_control.ino](../arduino_code/led_control.ino). It
+keeps its firmware when the Pi is rebuilt, so this is only needed to change it.
+
+**How the Pi talks to it (protocol 2, since 2026-11-30).** Every message starts with the
+byte `0xFF`, then a command (`0x00` + 1,500 colour bytes for a frame). Colours go up to 254,
+so `0xFF` only ever means "a message starts here". After drawing each one, the Arduino
+sends back `K`, and the Pi waits for that before sending the next frame. That matters
+because the Arduino loses any byte that arrives while it's drawing (about 15 ms with
+interrupts off). If a byte is lost anyway, the Arduino drops that one frame and picks up
+again at the next `0xFF`, 1/20 s later.
+
+The old firmware (protocol 1) had no start byte and no answer: it found frames only by
+counting bytes, so one lost byte shifted every frame after it (wrong and shifted
+colours) until the program restarted. `led_interface.py` still works with it: the Arduino
+says which protocol it uses when it starts, and the log shows "Arduino firmware uses
+protocol 1" or "2".
+
+**In the log:** "N frame(s) not acknowledged by the Arduino" (at most once a minute) means
+some frames lost bytes and were skipped. The odd one is harmless; many every minute means
+a bad USB cable or connection. "Unexpected bytes from the Arduino (did it restart?)"
+means it rebooted, for example from a power dip.
+
+**Build and flash** (FastLED 3.7.8 and the tools from apt):
+
+```bash
+sudo apt-get install gcc-avr avr-libc avrdude arduino-mk arduino-core-avr
+git clone --depth 1 --branch 3.7.8 https://github.com/FastLED/FastLED.git ~/Arduino/libraries/FastLED
+cd /opt/led_strips/arduino_code
+make                                  # builds build-mega-atmega2560/arduino_code_.hex
+sudo systemctl stop led-strips        # frees the serial port
+make upload                           # flashes it over USB (about 10 s)
+sudo systemctl start led-strips
+```
+
+**Going back to the old firmware.** A full copy of the Arduino's flash from before the
+change is in `~/arduino-backup/mega-flash-before-protocol2-2026-11-30.hex` (not in git):
+
+```bash
+sudo systemctl stop led-strips
+avrdude -p atmega2560 -c wiring -P /dev/ttyACM0 -b 115200 -D \
+    -U flash:w:$HOME/arduino-backup/mega-flash-before-protocol2-2026-11-30.hex:i
+sudo systemctl start led-strips
+```
 
 ## The website (Apache)
 

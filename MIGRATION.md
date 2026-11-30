@@ -23,9 +23,10 @@ details are deliberately left out. They live in `network.cfg` and on the old car
   and start/stop goes through systemd. Checked from a browser on another device.
 - **To rebuild from scratch, follow [setup/REBUILD.md](setup/REBUILD.md).**
 - Step 5a (hands-on checks) mostly done: music drives the lights, the Pixelblazes work, and the
-  shifted-colours / flicker bug on the Arduino strips is fixed. **Left:** a reboot, a look at the
-  lights with music and in image mode after the fix, and comparing `config.json` with the old
-  card. Merged to `master`. See step 5a and "After the migration".
+  Pi came back by itself after a reboot. The shifted-colours bug on the Arduino strips came back
+  after hours of running and is now fixed in the Arduino firmware (2026-11-30, protocol 2; see
+  "After the migration"). **Left:** a look at the lights with music and in image mode on the new
+  firmware, and comparing `config.json` with the old card. Merged to `master`.
 - Step 5b done: SSH reachable from the internet on port 22 by key (checked from a phone on
   mobile data), with rate limits and penalties; dynamic DNS keeps the name current.
 - **Deferred:** the website on the internet (step 6).
@@ -220,7 +221,7 @@ troubleshooting are in [setup/README.md](setup/README.md).** The unit file is
 - [x] Killed with `kill -9` → restarted by systemd 5 s later
 - [x] `systemctl stop` → stops cleanly, frees the serial port, and stays stopped
 - [x] About 30% of one CPU core and 100 MB of memory on the Pi 3; 46 °C
-- [ ] Starts on its own after a reboot (checked with the reboot in step 5a)
+- [x] Starts on its own after a reboot (2026-11-30, step 5a)
 
 ### 5. Website on Apache 2.4 / PHP 8.4 (done 2026-11-23)
 Set up by [setup/install-website.sh](setup/install-website.sh); how it works and everyday
@@ -293,9 +294,8 @@ Left as they were (not part of the migration):
       `namecheap-ddns.timer` and `unattended-upgrades` enabled; `/var/lib/alsa/asound.state` selects
       `Line In`, and alsa-utils saves the live mixer at shutdown and restores it at boot;
       `config.txt` has the sound-card and Wi-Fi overlays; no failed units.
-- [ ] Reboot for real (`sudo reboot`), then check `systemctl status led-strips` started on its own,
-      `amixer sget 'Input Mux'` reads `Line In`, and the website shows "Alive". Not done
-      remotely because rebooting ends the Claude Code session running on the Pi.
+- [x] Reboot for real: the Pi booted 2026-11-30 08:49; `led-strips` started on its own (no restarts)
+      and `Input Mux` read `Line In`. (The website's "Alive" wasn't checked at the time.)
 - [ ] Watch the lights with music, and in image mode, now that the fix is in
       (`./set_config.py load_image true`, then `false` to go back)
 - [x] JACK: not needed (nothing uses it, the lights work without it)
@@ -343,11 +343,16 @@ Not needed for the lights to work. Reviewed 2026-11-30; decisions noted on each.
   with `scp`. `authorized_keys` isn't kept (set up again on a rebuild). A full SD card image is
   optional on top of [setup/REBUILD.md](setup/REBUILD.md).
 - **Bluetooth:** decided to leave it on (unused, but not worth the change).
-- **Make the Arduino link self-correcting** (later; not during the Christmas season). It still
-  finds frames only by counting bytes, so any lost byte (a USB hiccup, a serial timeout) leaves it
-  out of step until the next resync. A start marker on each frame, or the Arduino answering
-  "ready" after each `show()`, would recover in one frame and could replace the 2 s resync wait.
-  Needs the Arduino reflashed (`arduino_code/`); keep the current firmware to roll back to.
+- [x] **Arduino link made self-correcting** (2026-11-30). After a few hours of running the strips
+  showed shifted and made-up colours again: a byte had been lost (a frame arriving while the
+  Arduino was still drawing; the 20 ms gap left only a few ms to spare), and with frames found
+  only by counting bytes, nothing put it back in step. New firmware (protocol 2): every message
+  starts with `0xFF` (colours capped at 254), and the Arduino answers `K` after drawing; the Pi
+  waits for that before the next frame. A lost byte now costs one frame. Tested on the Pi:
+  20 fps, no missed answers in 200 frames, and a cut-off frame is followed by a good one.
+  `led_interface.py` and `led_solid.py` still work with the old firmware. The old flash is
+  backed up in `~/arduino-backup/`; how to build, flash and go back is in
+  [setup/README.md](setup/README.md#the-arduino-firmware).
 - **Load images without pausing the lights** (later): load in a background thread, or shrink the
   big GIFs. The website would also stop showing "Dead" during a long load.
 - **Website** (later): the Options page's Brightness slider and Pattern/Colour buttons do nothing

@@ -9,7 +9,7 @@ import numpy
 from support import REPO
 import led_interface as li
 
-FRAME_LENGTH = li.NUM_SUBPIXELS + 1
+FRAME_LENGTH = li.NUM_SUBPIXELS
 
 
 class ColourTest(unittest.TestCase):
@@ -43,7 +43,7 @@ class PatternFrameTest(unittest.TestCase):
                     colors = li.pattern_colors(pattern, li.DEFAULT_CUSTOM_COLORS)
                     data = builder.build(colors, 0.7, config)
                     self.assertEqual(len(data), FRAME_LENGTH)
-                    self.assertEqual(data[0], li.FRAME_COMMAND)
+                    self.assertLessEqual(max(data), li.MAX_COLOR)
 
     def test_any_number_of_colours_fills_the_strip(self):
         builder = li.FrameBuilder()
@@ -52,8 +52,9 @@ class PatternFrameTest(unittest.TestCase):
 
     def test_two_colour_pattern_alternates(self):
         data = li.FrameBuilder().build([(1, 0, 0), (0, 1, 0)], 1, self.config)
-        self.assertEqual(data[1:7], bytes([255, 0, 0, 0, 255, 0]))
-        self.assertEqual(data[-6:], bytes([255, 0, 0, 0, 255, 0]))
+        # Full brightness is 254: 255 marks the start of a message to the Arduino.
+        self.assertEqual(data[0:6], bytes([254, 0, 0, 0, 254, 0]))
+        self.assertEqual(data[-6:], bytes([254, 0, 0, 0, 254, 0]))
 
     def test_runners_wrap_and_move(self):
         config = dict(self.config, use_runners=True, num_runners=2, runner_length=3,
@@ -61,9 +62,9 @@ class PatternFrameTest(unittest.TestCase):
         builder = li.FrameBuilder()
         builder.position = 498
         data = builder.build([(0, 0, 0)], 0.5, config)
-        lit = [i for i in range(li.NUM_LEDS) if data[1 + 3 * i]]
+        lit = [i for i in range(li.NUM_LEDS) if data[3 * i]]
         self.assertEqual(lit, [0, 98, 99, 100, 498, 499])
-        self.assertEqual(data[1 + 3 * 498], min(255, 2 * int(255 * 0.5)))
+        self.assertEqual(data[3 * 498], min(li.MAX_COLOR, 2 * int(255 * 0.5)))
         self.assertEqual(builder.position, 499)
 
     def test_pulse_is_a_triangle_wave(self):

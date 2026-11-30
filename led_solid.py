@@ -9,20 +9,38 @@ import time
 
 import serial
 
+START_BYTE = 0xFF      # protocol 2: every message starts with this
+ACK_BYTE = b'K'        # protocol 2: sent back once the colour is shown
+
 ser = serial.Serial('/dev/ttyACM0', 500000, write_timeout=0, timeout=5, exclusive=True)
 print(ser.readline().decode('ascii', errors='replace').strip())
+ser.timeout = 0.5
+protocol_2 = ser.readline().decode('ascii', errors='replace').strip() == 'protocol 2'
+print('Firmware protocol', 2 if protocol_2 else 1)
 time.sleep(1)
 print('GO! (Ctrl+C to stop)')
+
+
+def fill(r, g, b):
+    if protocol_2:
+        ser.reset_input_buffer()
+        ser.write(bytes([START_BYTE, 1, min(r, 254), min(g, 254), min(b, 254)]))
+        ser.timeout = 0.25
+        if ser.read(1) != ACK_BYTE:
+            print('No answer from the Arduino')
+    else:
+        ser.write(bytes([1, r, g, b]))
+        time.sleep(0.016)
+
 
 i = 0
 try:
     while True:
         level = i % 255
         for color in ((0, 0, level), (0, level, 0), (level, 0, 0)):
-            ser.write(bytes([1, *color]))
-            time.sleep(0.016)
+            fill(*color)
         i += 1
 except KeyboardInterrupt:
-    ser.write(bytes([1, 0, 0, 0]))
+    fill(0, 0, 0)
 finally:
     ser.close()

@@ -63,7 +63,9 @@ sudo bash /opt/led_strips/setup/install-lights.sh   # after the reboot: mixer, v
 ```
 
 Check: `arecord -l` shows `audioinjectorpi`; `systemctl status led-strips` is running;
-`journalctl -u led-strips -f` shows "Arduino says: Program Started" and the Pixelblazes connecting.
+`journalctl -u led-strips -f` shows "Arduino says: Program Started", "Arduino firmware uses
+protocol 2" and the Pixelblazes connecting. (The Arduino keeps its firmware, so a rebuild of the
+Pi doesn't need it reflashed.)
 
 If Imager set up Wi-Fi anyway, delete it: `nmcli connection show`, then
 `sudo nmcli connection delete <wifi name>`, and remove the `wifis:` part of

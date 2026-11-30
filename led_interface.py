@@ -40,15 +40,28 @@ SERIAL_BAUD = 500000
 NUM_LEDS = 500
 NUM_SUBPIXELS = NUM_LEDS * 3      # one byte each for red, green and blue
 FRAME_COMMAND = 0                 # command byte meaning "one colour per LED follows"
-FRAME_LENGTH = NUM_SUBPIXELS + 1
-# The Arduino only finds the start of a frame by counting bytes, and it can't
-# receive while FastLED.show() runs (about 15 ms for 500 LEDs). So after each
-# frame has been fully sent, wait SHOW_GAP before sending the next one. The
-# next frame is built during the gap, so this doesn't delay what you see; one
-# frame takes about 30 ms to send + 20 ms gap = 50 ms (20 frames a second).
-# Below 0.015 the first LEDs can start showing the wrong colours again.
-SHOW_GAP = 0.020
+MAX_COLOR = 254                   # 255 (START_BYTE) is reserved for marking where a message starts
 SERIAL_WRITE_TIMEOUT = 1.0        # seconds; longer means the Arduino stopped reading
+# The Arduino loses any byte that arrives while FastLED.show() runs (about 15 ms
+# for 500 LEDs, with interrupts off), so we must never send while it's drawing.
+#
+# Protocol 2 (arduino_code/led_control.ino since Nov 2026): every message starts
+# with START_BYTE, and the Arduino answers ACK_BYTE once it has shown it. We wait
+# for that answer before sending the next frame. If a byte is lost anyway, the
+# Arduino drops that frame and the next START_BYTE puts it back in step.
+START_BYTE = 0xFF
+ACK_BYTE = b'K'
+ACK_TIMEOUT = 0.25                # seconds; a frame takes ~30 ms to send + ~15 ms to show
+MISSED_ACK_REPORT = 60            # seconds between warnings about frames without an answer
+PROTOCOL_2_GREETING = 'protocol 2'
+
+# Protocol 1 (the firmware before Nov 2026; used if the Arduino doesn't say
+# "protocol 2" at startup): no start marker and no answer. The Arduino only finds
+# the start of a frame by counting bytes, so after each frame wait SHOW_GAP and
+# hope it has finished drawing. One lost byte shifts every frame after it until
+# the next resync, which is why protocol 2 replaced it.
+FRAME_LENGTH = NUM_SUBPIXELS + 1
+SHOW_GAP = 0.020
 # A burst of FRAME_LENGTH palette commands (0x02, each one byte long) brings the
 # Arduino back to the start of a frame wherever it was. The strip briefly shows
 # its built-in Christmas palette. Each palette command is a full redraw
@@ -369,7 +382,10 @@ class FrameBuilder:
         self._rng = rng if rng is not None else numpy.random.default_rng()
 
     def build(self, colors, brightness, config, image_frames=None):
-        """colors: the pattern, already scaled by brightness. Returns NUM_SUBPIXELS + 1 bytes."""
+        """colors: the pattern, already scaled by brightness.
+
+        Returns NUM_SUBPIXELS colour bytes (r, g, b per LED), each 0 to MAX_COLOR.
+        """
         with numpy.errstate(all='ignore'):
             if image_frames:
                 frame = numpy.array(image_frames[(self.frame_count // config['gif_delay'])
@@ -390,11 +406,11 @@ class FrameBuilder:
                 noise = numpy.repeat(self._rng.normal(0, 5, NUM_LEDS), 3)
                 frame = numpy.trunc(frame + noise)
 
-            frame = numpy.clip(frame, 0, 255).astype(numpy.uint8)
+            frame = numpy.clip(frame, 0, MAX_COLOR).astype(numpy.uint8)
 
         self.position += speed
         self.frame_count += 1
-        return bytes([FRAME_COMMAND]) + frame.tobytes()
+        return frame.tobytes()
 
 
 # ------------------------------------------------------------- Pixelblaze
@@ -520,7 +536,7 @@ class Heartbeat:
 # --------------------------------------------------------------- main loop
 
 class Arduino:
-    """The serial link to the Arduino, paced so it never loses track of frames."""
+    """The serial link to the Arduino. Works with both firmware protocols (see START_BYTE)."""
 
     def __init__(self, port=SERIAL_PORT):
         try:
@@ -532,9 +548,68 @@ class Arduino:
             logger.error("Can't open %s (%s). Is another copy of led_interface.py running?", port, e)
             sys.exit(1)
         self._next_send = 0.0
+        self._ack_pending = False
+        self._missed_acks = 0
+        self._last_missed_report = None
+        # Opening the port restarts the Arduino, which then introduces itself.
         logger.info('Waiting for the Arduino on %s...', port)
-        greeting = self.serial.readline().decode('ascii', errors='replace').strip()
+        greeting = self._readline()
         logger.info('Arduino says: %s', greeting or '(nothing within 5 seconds)')
+        self.serial.timeout = 0.5
+        second_line = self._readline()
+        if second_line == PROTOCOL_2_GREETING:
+            self.protocol = 2
+        elif greeting:
+            self.protocol = 1    # the old firmware's second line is its buffer size
+        else:
+            self.protocol = 2 if self._answers_protocol_2() else 1
+        logger.info('Arduino firmware uses protocol %d', self.protocol)
+
+    def _readline(self):
+        return self.serial.readline().decode('ascii', errors='replace').strip()
+
+    def _answers_protocol_2(self):
+        """No greeting (the Arduino didn't restart?): ask for the palette and see if it answers."""
+        self.serial.reset_input_buffer()
+        self.serial.write(bytes([START_BYTE, 2]))
+        self.serial.timeout = ACK_TIMEOUT
+        return ACK_BYTE in self.serial.read(1)
+
+    # ---- protocol 2
+
+    def _wait_for_ack(self):
+        self.serial.timeout = ACK_TIMEOUT
+        answer = self.serial.read(1)
+        extra = self.serial.read(self.serial.in_waiting) if self.serial.in_waiting else b''
+        self._ack_pending = False
+        if not answer:
+            self._missed_ack()
+        elif (answer + extra).strip(ACK_BYTE):
+            # Text means it printed its greeting again, i.e. it restarted.
+            logger.warning('Unexpected bytes from the Arduino (did it restart?): %r', answer + extra)
+
+    def _missed_ack(self):
+        """The Arduino didn't answer a frame, so it lost some of it. Warn at most once a minute."""
+        self._missed_acks += 1
+        now = time.monotonic()
+        if self._last_missed_report is None or now - self._last_missed_report >= MISSED_ACK_REPORT:
+            logger.warning('%d frame(s) not acknowledged by the Arduino since the last report '
+                           '(bytes lost on the serial link)', self._missed_acks)
+            self._missed_acks = 0
+            self._last_missed_report = now
+
+    def _send_message(self, message):
+        if self._ack_pending:
+            self._wait_for_ack()
+        try:
+            self.serial.write(message)
+        except serial.SerialTimeoutException:
+            logger.warning('Serial write timed out; dropping the frame')
+            self.serial.reset_output_buffer()
+            return
+        self._ack_pending = True
+
+    # ---- protocol 1
 
     def _write(self, data, gap):
         wait = self._next_send - time.monotonic()
@@ -545,13 +620,21 @@ class Arduino:
         self._next_send = time.monotonic() + gap
 
     def resync(self):
-        """Make sure the Arduino's next byte is the start of a frame."""
+        """Make sure the Arduino's next byte is the start of a frame (protocol 1 only)."""
+        if self.protocol == 2:
+            return    # every message starts with START_BYTE already
         logger.info('Resyncing the Arduino')
         self._write(bytes([RESYNC_BYTE]) * FRAME_LENGTH, RESYNC_SETTLE)
 
-    def send(self, frame):
+    # ----
+
+    def send(self, colors):
+        """Show one frame: NUM_SUBPIXELS colour bytes from FrameBuilder.build()."""
+        if self.protocol == 2:
+            self._send_message(bytes([START_BYTE, FRAME_COMMAND]) + colors)
+            return
         try:
-            self._write(frame, SHOW_GAP)
+            self._write(bytes([FRAME_COMMAND]) + colors, SHOW_GAP)
         except serial.SerialTimeoutException:
             # Part of the frame may be stuck or lost, so the Arduino has
             # probably lost its place.
