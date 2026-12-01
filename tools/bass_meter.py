@@ -10,7 +10,7 @@ Record from the line-in (stop the lights first; only one program can use the
 sound card), then analyse:
 
     sudo systemctl stop led-strips
-    arecord -D default -f FLOAT_LE -r 32000 -c 2 -d 30 ~/clip.wav
+    arecord -D default -f S16_LE -r 32000 -c 2 -d 30 ~/clip.wav
     sudo systemctl start led-strips
     venv/bin/python tools/bass_meter.py ~/clip.wav
     venv/bin/python tools/bass_meter.py ~/clip.wav --set kick_sensitivity=1.4 --set gamma=2.5
@@ -66,7 +66,7 @@ def main():
     parser.add_argument('wav')
     parser.add_argument('--set', action='append', default=[], metavar='KEY=VALUE',
                         help='override a setting for this run')
-    parser.add_argument('--fps', type=float, default=33, help='frames a second (default 33)')
+    parser.add_argument('--fps', type=float, default=20, help='frames a second (default 20, as the lights run)')
     parser.add_argument('--noise', action='store_true',
                         help='the recording is the line-in with no music: suggest a noise_floor')
     parser.add_argument('--quiet', action='store_true', help='only print the summary')
@@ -99,8 +99,11 @@ def main():
     print('bass (kick-band RMS): median {:.4f}, 99th percentile {:.4f}, max {:.4f}'.format(
         *numpy.percentile(envelopes, [50, 99, 100])))
     if args.noise:
-        suggestion = 1.5 * numpy.percentile(envelopes, 99.9)
-        print(f'\nSuggested noise_floor: {suggestion:.4f}  (./set_config.py noise_floor {suggestion:.4f})')
+        # Skip the first half second: the filter settling and the click as recording starts.
+        settled = envelopes[int(0.5 * args.fps):]
+        suggestion = 1.5 * settled.max()
+        print(f'loudest hiss after the first 0.5 s: {settled.max():.6f}')
+        print(f'\nSuggested noise_floor: {suggestion:.6f}  (./set_config.py noise_floor {suggestion:.6f})')
 
 
 if __name__ == '__main__':

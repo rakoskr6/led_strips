@@ -130,8 +130,8 @@ music by roughly 50 ms.
 | `release_s` | 0.2 | up for a smoother glow, down for a choppier one |
 | `gamma` | 2.0 | up for more contrast, down (1.0 = linear) for a brighter in-between |
 | `min_brightness` | 0.0 | up (0.05) so the tree never goes fully dark |
-| `noise_floor` | 0.0 | set it from a recording of the hiss (below), so hiss between songs stays dark |
-| `decay_len` | 40 | frames of history that set what "loud" is (~1.2 s) |
+| `noise_floor` | 0.0003 | from a recording of the hiss (below; it measured ~0.00002), so hiss between songs stays dark. Too high and quiet music goes dark too |
+| `decay_len` | 40 | frames of history that set what "loud" is (~2 s) |
 
 Change them live with `./set_config.py <setting> <value>`; no restart needed.
 
@@ -140,8 +140,8 @@ same analysis over a recording and prints a bar per frame, with `KICK` where it 
 
 ```bash
 sudo systemctl stop led-strips                     # the sound card is free while it's stopped
-arecord -D default -f FLOAT_LE -r 32000 -c 2 -d 30 ~/clip.wav     # music playing
-arecord -D default -f FLOAT_LE -r 32000 -c 2 -d 10 ~/hiss.wav     # source paused
+arecord -D default -f S16_LE -r 32000 -c 2 -d 30 ~/clip.wav     # music playing
+arecord -D default -f S16_LE -r 32000 -c 2 -d 10 ~/hiss.wav     # source paused
 sudo systemctl start led-strips
 venv/bin/python tools/bass_meter.py ~/hiss.wav --noise --quiet   # suggests a noise_floor
 venv/bin/python tools/bass_meter.py ~/clip.wav --set kick_sensitivity=1.4
@@ -160,10 +160,9 @@ because the Arduino loses any byte that arrives while it's drawing (about 15 ms 
 interrupts off). If a byte is lost anyway, the Arduino drops that one frame and picks up
 again at the next `0xFF`, one frame later.
 
-**Speed.** The serial link runs at 1,000,000 baud (since Dec 2026; 500,000 before), so a frame
-takes ~15 ms to send and ~15 ms to draw: about 33 frames a second. `led_interface.py` tries
-1,000,000 first and falls back to 500,000 if the Arduino's greeting comes out garbled, so it
-also works with the older firmware (the log says which speed it used).
+**Speed.** About 20 frames a second: a frame takes ~29 ms to reach the Arduino and ~20 ms to
+draw. The link runs at 500,000 baud. 1,000,000 was tried (Dec 2026) and made no difference: the
+Mega's USB chip delivers only ~52 kB/s whatever the baud rate.
 
 The old firmware (protocol 1) had no start byte and no answer: it found frames only by
 counting bytes, so one lost byte shifted every frame after it (wrong and shifted

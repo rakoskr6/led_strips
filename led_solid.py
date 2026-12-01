@@ -12,15 +12,8 @@ import serial
 START_BYTE = 0xFF      # protocol 2: every message starts with this
 ACK_BYTE = b'K'        # protocol 2: sent back once the colour is shown
 
-# Current firmware runs at 1,000,000 baud, older firmware at 500,000. Opening the port
-# restarts the Arduino, which greets us; at the wrong speed the greeting is garbage.
-for baud in (1000000, 500000):
-    ser = serial.Serial('/dev/ttyACM0', baud, write_timeout=0, timeout=5, exclusive=True)
-    greeting = ser.readline().decode('ascii', errors='replace').strip()
-    if greeting == 'Program Started':
-        break
-    ser.close()
-print(greeting, 'at', baud, 'baud')
+ser = serial.Serial('/dev/ttyACM0', 500000, write_timeout=0, timeout=5, exclusive=True)
+print(ser.readline().decode('ascii', errors='replace').strip())
 ser.timeout = 0.5
 protocol_2 = ser.readline().decode('ascii', errors='replace').strip() == 'protocol 2'
 print('Firmware protocol', 2 if protocol_2 else 1)

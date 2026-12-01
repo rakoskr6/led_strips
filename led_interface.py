@@ -36,8 +36,9 @@ logger = logging.getLogger('led_strips')
 
 # Arduino. NUM_LEDS must match NUM_LEDS in arduino_code/led_control.ino.
 SERIAL_PORT = '/dev/ttyACM0'
-SERIAL_BAUD = 1000000             # firmware since Dec 2026
-OLD_SERIAL_BAUD = 500000          # tried if the Arduino doesn't answer at SERIAL_BAUD (older firmware)
+# Faster doesn't help: the Mega's USB chip delivers only ~52 kB/s at any baud rate
+# (1,000,000 was tried in Dec 2026), so a frame takes ~29 ms to arrive + ~20 ms to draw.
+SERIAL_BAUD = 500000
 NUM_LEDS = 500
 NUM_SUBPIXELS = NUM_LEDS * 3      # one byte each for red, green and blue
 FRAME_COMMAND = 0                 # command byte meaning "one colour per LED follows"
@@ -114,7 +115,8 @@ DEFAULT_CONFIG = {
     'level_weight': 0.6,          # brightness from the bass level between kicks (kicks flash to 1)
     'gamma': 2.0,                 # >1 darkens the in-between, so beats stand out (2 is about right for eyes)
     'min_brightness': 0.0,        # never go darker than this in music mode
-    'noise_floor': 0.0,           # bass below this (kick-band RMS) counts as silence; see tools/bass_meter.py
+    'noise_floor': 0.0003,        # bass below this (kick-band RMS) counts as silence. The line-in's
+                                  # hiss measured ~0.00002 (Dec 2026); see tools/bass_meter.py --noise
     'adjust': 1.0,                # passed to the Pixelblazes
     'pattern_time': 10,           # seconds between colour patterns
     'wireless_music': False,      # True: Pixelblazes pulse with the music too
@@ -648,17 +650,11 @@ class Arduino:
         self._ack_pending = False
         self._missed_acks = 0
         self._last_missed_report = None
-        # Opening the port restarts the Arduino, which then introduces itself. At
-        # the wrong speed that comes out as garbage, so try the older speed next.
+        self.serial = self._open(port, SERIAL_BAUD)
+        # Opening the port restarts the Arduino, which then introduces itself.
         logger.info('Waiting for the Arduino on %s...', port)
-        for baud in (SERIAL_BAUD, OLD_SERIAL_BAUD, None):
-            self.serial = self._open(port, baud or SERIAL_BAUD)
-            greeting = self._readline()
-            if baud is None or greeting == 'Program Started':
-                break
-            self.serial.close()
-        self.baud = baud or SERIAL_BAUD
-        logger.info('Arduino says: %s (at %d baud)', greeting or '(nothing within 5 seconds)', self.baud)
+        greeting = self._readline()
+        logger.info('Arduino says: %s', greeting or '(nothing within 5 seconds)')
         self.serial.timeout = 0.5
         second_line = self._readline()
         if second_line == PROTOCOL_2_GREETING:
