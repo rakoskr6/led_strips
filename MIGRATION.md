@@ -353,6 +353,13 @@ Not needed for the lights to work. Reviewed 2026-11-30; decisions noted on each.
   `led_interface.py` and `led_solid.py` still work with the old firmware. The old flash is
   backed up in `~/arduino-backup/`; how to build, flash and go back is in
   [setup/README.md](setup/README.md#the-arduino-firmware).
+- **Music mode follows the bass better** (Dec 2026, branches `music-response` here and
+  `music-controls` on the website; running on the Pi, not merged yet). Kick drum detection with
+  a full flash per kick, a steady bass glow between, gamma for contrast, every audio buffer
+  analysed, 16 ms buffers for less lag; sliders on the website's Options page. 1,000,000 baud
+  was tried and gave nothing (the Mega's USB chip tops out at ~52 kB/s). Still to do: tune the
+  defaults against a recording of real music with `tools/bass_meter.py`. See
+  [setup/README.md](setup/README.md#music-mode-how-the-lights-follow-the-bass).
 - **Load images without pausing the lights** (later): load in a background thread, or shrink the
   big GIFs. The website would also stop showing "Dead" during a long load.
 - **Website** (later): the Options page's Brightness slider and Pattern/Colour buttons do nothing

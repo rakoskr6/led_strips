@@ -133,7 +133,9 @@ music by roughly 50 ms.
 | `noise_floor` | 0.0003 | from a recording of the hiss (below; it measured ~0.00002), so hiss between songs stays dark. Too high and quiet music goes dark too |
 | `decay_len` | 40 | frames of history that set what "loud" is (~2 s) |
 
-Change them live with `./set_config.py <setting> <value>`; no restart needed.
+Change them live on the website's **Options** page (sliders for all but `noise_floor` and
+`decay_len`, plus "Back to defaults"), or with `./set_config.py <setting> <value>`. No restart
+needed either way.
 
 **Tuning without watching the tree.** [tools/bass_meter.py](../tools/bass_meter.py) runs the
 same analysis over a recording and prints a bar per frame, with `KICK` where it found one:
@@ -216,6 +218,7 @@ the lights.
 | Pattern mode | `set_config.py mode static` |
 | Music mode (all / tree only) | `set_config.py wireless_music true` / `false`, then `set_config.py mode music` |
 | Volume slider | `website_set_volume.sh <0-100>` (`amixer`) |
+| Options page: brightness and music-mode sliders, "Back to defaults" | `set_config.py <setting> <value>` for each one changed (only the settings in the site's `options/music_settings.php`, within its ranges) |
 
 **What `www-data` is allowed to do**, set up by [install-website.sh](install-website.sh):
 - read `status.log` and write `config.json` in `/opt/led_strips` (that folder and
