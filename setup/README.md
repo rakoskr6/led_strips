@@ -105,6 +105,48 @@ sudo systemctl restart led-strips       # if it was already running
 - **Service "inactive (dead)":** someone stopped it, or it isn't enabled. Run
   `sudo systemctl start led-strips`, and `systemctl is-enabled led-strips` to check boot.
 
+## Music mode: how the lights follow the bass
+
+In music mode the brightness comes from the kick drum and bass on the line-in
+(`BassAnalyzer` in `led_interface.py`):
+
+1. Both channels are mixed and filtered to 40–120 Hz (the kick drum's thump). The filter runs
+   continuously, so a held bass note reads steady instead of flickering.
+2. **Level:** the bass's loudness jumps up at once and fades over `release_s`, compared with
+   the loudest of the last `decay_len` frames. It gives a glow of up to `level_weight`.
+3. **Kick:** a sharp jump in the bass (to `kick_sensitivity` times its lowest point of the last
+   ~50 ms) is a kick: a full-brightness flash that fades over `kick_decay_s`.
+4. The brighter of the two is shaped by `gamma` (higher = darker in between, punchier
+   beats) and lifted by `min_brightness`.
+
+Every audio buffer is analysed (not just the latest), in 16 ms buffers, so the lights trail the
+music by roughly 50 ms.
+
+| Setting | Default | Turn it… |
+|---|---|---|
+| `kick_sensitivity` | 1.6 | down (1.3) if kicks are missed, up (2.0) if bass notes flash too |
+| `kick_decay_s` | 0.15 | up for longer flashes, down for sharper ones |
+| `level_weight` | 0.6 | down to make only kicks show, up for more glow from the bass line |
+| `release_s` | 0.2 | up for a smoother glow, down for a choppier one |
+| `gamma` | 2.0 | up for more contrast, down (1.0 = linear) for a brighter in-between |
+| `min_brightness` | 0.0 | up (0.05) so the tree never goes fully dark |
+| `noise_floor` | 0.0 | set it from a recording of the hiss (below), so hiss between songs stays dark |
+| `decay_len` | 40 | frames of history that set what "loud" is (~1.2 s) |
+
+Change them live with `./set_config.py <setting> <value>`; no restart needed.
+
+**Tuning without watching the tree.** [tools/bass_meter.py](../tools/bass_meter.py) runs the
+same analysis over a recording and prints a bar per frame, with `KICK` where it found one:
+
+```bash
+sudo systemctl stop led-strips                     # the sound card is free while it's stopped
+arecord -D default -f FLOAT_LE -r 32000 -c 2 -d 30 ~/clip.wav     # music playing
+arecord -D default -f FLOAT_LE -r 32000 -c 2 -d 10 ~/hiss.wav     # source paused
+sudo systemctl start led-strips
+venv/bin/python tools/bass_meter.py ~/hiss.wav --noise --quiet   # suggests a noise_floor
+venv/bin/python tools/bass_meter.py ~/clip.wav --set kick_sensitivity=1.4
+```
+
 ## The Arduino firmware
 
 The Arduino Mega runs [arduino_code/led_control.ino](../arduino_code/led_control.ino). It
@@ -116,7 +158,12 @@ so `0xFF` only ever means "a message starts here". After drawing each one, the A
 sends back `K`, and the Pi waits for that before sending the next frame. That matters
 because the Arduino loses any byte that arrives while it's drawing (about 15 ms with
 interrupts off). If a byte is lost anyway, the Arduino drops that one frame and picks up
-again at the next `0xFF`, 1/20 s later.
+again at the next `0xFF`, one frame later.
+
+**Speed.** The serial link runs at 1,000,000 baud (since Dec 2026; 500,000 before), so a frame
+takes ~15 ms to send and ~15 ms to draw: about 33 frames a second. `led_interface.py` tries
+1,000,000 first and falls back to 500,000 if the Arduino's greeting comes out garbled, so it
+also works with the older firmware (the log says which speed it used).
 
 The old firmware (protocol 1) had no start byte and no answer: it found frames only by
 counting bytes, so one lost byte shifted every frame after it (wrong and shifted
@@ -195,7 +242,8 @@ website's changes never show up in `git status` or get in the way of a `git pull
 settings are in `config.example.json`, which `install-lights.sh` (or `install-website.sh`)
 copies to `config.json` if it doesn't exist yet. If you change the example, copy the settings
 you want into the live `config.json` by hand (or with `set_config.py`). If you add a new
-setting to the code, add it to both: `set_config.py` only changes settings already in the file.
+setting to the code, add it to the example too: `set_config.py` adds a setting to the live
+file only if it's in `config.example.json`, and refuses names it doesn't know.
 
 ## Base system (SSH and firewall)
 

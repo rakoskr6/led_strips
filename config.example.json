@@ -14,8 +14,14 @@
     "use_runners": true,
     "mode": "music",
     "pattern_time": 3,
-    "decay_len_s": 3,
     "gif_delay": 6,
     "decay_len": 40,
-    "sleep_time": 0.04
+    "sleep_time": 0.04,
+    "release_s": 0.2,
+    "kick_sensitivity": 1.6,
+    "kick_decay_s": 0.15,
+    "level_weight": 0.6,
+    "gamma": 2.0,
+    "min_brightness": 0.0,
+    "noise_floor": 0.0
 }

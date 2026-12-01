@@ -29,14 +29,15 @@ import time
 import numpy
 import serial
 from PIL import Image
-from scipy.signal import butter, filtfilt
+from scipy.signal import butter, lfilter, sosfilt, sosfilt_zi
 from websocket import create_connection
 
 logger = logging.getLogger('led_strips')
 
 # Arduino. NUM_LEDS must match NUM_LEDS in arduino_code/led_control.ino.
 SERIAL_PORT = '/dev/ttyACM0'
-SERIAL_BAUD = 500000
+SERIAL_BAUD = 1000000             # firmware since Dec 2026
+OLD_SERIAL_BAUD = 500000          # tried if the Arduino doesn't answer at SERIAL_BAUD (older firmware)
 NUM_LEDS = 500
 NUM_SUBPIXELS = NUM_LEDS * 3      # one byte each for red, green and blue
 FRAME_COMMAND = 0                 # command byte meaning "one colour per LED follows"
@@ -78,7 +79,16 @@ RESYNC_SETTLE = 2.0
 # Audio input (Audio Injector HAT), passed straight through to the speakers.
 AUDIO_CHANNELS = 2
 AUDIO_RATE = 32000
-LOWPASS_HZ = 100                  # only the bass drives the lights
+AUDIO_BUFFER_FRAMES = 512         # 16 ms per buffer: less delay between the music and the lights
+AUDIO_QUEUE_BUFFERS = 64          # keep at most ~1 s of audio waiting to be analysed
+AUDIO_PROBLEM_REPORT = 60         # seconds between warnings about audio overruns/underruns
+# Bass analysis (BassAnalyzer)
+KICK_BAND_HZ = (40, 120)          # the kick drum's thump; bass guitar and voices sit mostly above
+HOP = 256                         # samples between envelope readings (8 ms)
+FAST_ENVELOPE_S = 0.015           # smooths the band's power just enough to follow single hits
+KICK_RISE_HOPS = 6                # a kick is a jump above the lowest reading of the last ~50 ms...
+KICK_AVERAGE_S = 0.5              # ...to above the average over about this long
+KICK_MIN_GAP_S = 0.1              # at most one kick per 100 ms
 STREAM_TIMEOUT = 0.25             # seconds without audio before a frame counts as a stall
 MAX_STALLS = 2                    # restart the audio stream after more stalls than this
 
@@ -96,8 +106,15 @@ DEFAULT_CONFIG = {
     'global_brightness': 1.0,     # multiplies every brightness
     'amplitude': 1.0,             # brightness in static mode, 0.0 to 1.0
     'pulsewidth': 50,             # frames per pulse in pulse mode
-    'decay_len': 40,              # frames of history used to judge loud vs quiet
-    'decay_len_s': 3,             # frames averaged to smooth the brightness
+    'decay_len': 40,              # frames of history used to judge how loud "loud" is
+    # Music mode (see BassAnalyzer):
+    'release_s': 0.2,             # seconds for the bass level to fade after a hit
+    'kick_sensitivity': 1.6,      # a kick is the bass jumping to this many times its recent average
+    'kick_decay_s': 0.15,         # seconds for a kick's flash to fade
+    'level_weight': 0.6,          # brightness from the bass level between kicks (kicks flash to 1)
+    'gamma': 2.0,                 # >1 darkens the in-between, so beats stand out (2 is about right for eyes)
+    'min_brightness': 0.0,        # never go darker than this in music mode
+    'noise_floor': 0.0,           # bass below this (kick-band RMS) counts as silence; see tools/bass_meter.py
     'adjust': 1.0,                # passed to the Pixelblazes
     'pattern_time': 10,           # seconds between colour patterns
     'wireless_music': False,      # True: Pixelblazes pulse with the music too
@@ -112,10 +129,12 @@ DEFAULT_CONFIG = {
     'gif_delay': 2,               # frames to hold each GIF frame
     'sleep_time': 0.04,           # not used; kept so the website can still set it
 }
-INT_SETTINGS = {'pulsewidth', 'decay_len', 'decay_len_s', 'num_runners', 'runner_length',
+INT_SETTINGS = {'pulsewidth', 'decay_len', 'num_runners', 'runner_length',
                 'runner_distance', 'runner_speed', 'gif_delay'}
-MIN_VALUES = {'pulsewidth': 1, 'decay_len': 1, 'decay_len_s': 1, 'gif_delay': 1,
-              'num_runners': 0, 'runner_length': 0}
+MIN_VALUES = {'pulsewidth': 1, 'decay_len': 1, 'gif_delay': 1, 'num_runners': 0, 'runner_length': 0,
+              'release_s': 0.01, 'kick_sensitivity': 1.0, 'kick_decay_s': 0.01, 'level_weight': 0.0,
+              'gamma': 0.1, 'min_brightness': 0.0, 'noise_floor': 0.0}
+MAX_VALUES = {'level_weight': 1.0, 'min_brightness': 1.0}
 MODES = ('static', 'pulse', 'music')
 
 DEFAULT_CUSTOM_COLORS = ((1.0, 1.0, 1.0), (0.5, 0.5, 0.0))
@@ -152,7 +171,8 @@ def _convert_setting(key, value, default):
             raise ValueError('expected a finite number')
         if key in INT_SETTINGS:
             number = int(round(number))
-        return max(number, MIN_VALUES.get(key, number))
+        number = max(number, MIN_VALUES.get(key, number))
+        return min(number, MAX_VALUES.get(key, number))
     if key == 'mode' and value not in MODES:
         raise ValueError('expected one of ' + ', '.join(MODES))
     return str(value)
@@ -232,27 +252,50 @@ def to_byte(value):
 # ------------------------------------------------------------------- audio
 
 class AudioInput:
-    """The sound card stream. Audio is passed straight through to the output."""
+    """The sound card stream. Audio is passed straight through to the output.
+
+    Every buffer is queued for take(), so the analysis sees all of the audio,
+    not just whichever buffer happens to be the latest when a frame is drawn.
+    """
 
     def __init__(self):
         import pyaudio  # imported here so the rest of the module works without it
         self._pyaudio = pyaudio
         self._pa = pyaudio.PyAudio()
         self.stream = None
-        self.samples = None
+        self._chunks = collections.deque(maxlen=AUDIO_QUEUE_BUFFERS)
+        self.got_audio = False
         self.last_callback = 0.0
+        self.problems = 0      # buffers PortAudio flagged (input overflow, output underflow)
 
     def _callback(self, in_data, frame_count, time_info, status):
         self.last_callback = time.time()
-        self.samples = numpy.frombuffer(in_data, dtype=numpy.float32)
+        if status:
+            self.problems += 1
+        self._chunks.append(in_data)
+        self.got_audio = True
         return (in_data, self._pyaudio.paContinue)
 
+    def take(self):
+        """All audio since the last call, mixed to mono (float64). Empty if there's none."""
+        chunks = []
+        while True:
+            try:
+                chunks.append(self._chunks.popleft())
+            except IndexError:
+                break
+        samples = numpy.frombuffer(b''.join(chunks), dtype=numpy.float32)
+        return samples.reshape(-1, AUDIO_CHANNELS).mean(axis=1, dtype=numpy.float64)
+
     def open(self):
+        self._chunks.clear()
+        self.got_audio = False
         self.stream = self._pa.open(format=self._pyaudio.paFloat32,
                                     channels=AUDIO_CHANNELS,
                                     rate=AUDIO_RATE,
                                     input=True,
                                     output=True,
+                                    frames_per_buffer=AUDIO_BUFFER_FRAMES,
                                     stream_callback=self._callback)
         self.stream.start_stream()
 
@@ -270,35 +313,97 @@ class AudioInput:
         self._pa.terminate()
 
 
-class Loudness:
-    """Turns audio buffers into a brightness from 0.0 (quiet) to 1.0 (loud).
+class BassAnalyzer:
+    """Turns line-in audio into a brightness from 0.0 to 1.0, with the kick drum emphasised.
 
-    Loudness is judged against the quietest and loudest of the last
-    `decay_len` buffers, then averaged over the last `decay_len_s`.
+    1. Keep only the kick drum's band (KICK_BAND_HZ) of the mono mix. The filter
+       runs continuously across buffers, so a steady bass note reads steady.
+    2. Follow that band's loudness (RMS) with a fast envelope, read every HOP samples.
+    3. Level: jumps up at once with the bass, fades over `release_s`, and is
+       scaled against the loudest of the last `decay_len` frames.
+    4. Kick: the envelope jumps to `kick_sensitivity` x its lowest reading of the
+       last ~50 ms (a sharp attack), and above its average over ~KICK_AVERAGE_S
+       (not just a small blip). Each kick is a full-brightness flash that fades
+       over `kick_decay_s`.
+    5. brightness = the larger of the flash and `level_weight` x level. The flash is
+       the strongest it was during the frame, so a kick that lands just before a
+       frame is drawn still shows at full brightness.
+
+    shape_brightness() then applies `gamma` and `min_brightness`.
     """
 
-    def __init__(self):
-        self._b, self._a = butter(5, LOWPASS_HZ / (0.5 * AUDIO_RATE), btype='lowpass')
-        self.history = collections.deque([0.0], maxlen=8)
-        self.recent = collections.deque([0.0], maxlen=3)
+    def __init__(self, rate=AUDIO_RATE):
+        self.rate = rate
+        self._sos = butter(4, KICK_BAND_HZ, btype='bandpass', fs=rate, output='sos')
+        self._band_state = sosfilt_zi(self._sos) * 0.0
+        smoothing = math.exp(-1.0 / (FAST_ENVELOPE_S * rate))
+        self._env_b, self._env_a = [1.0 - smoothing], [1.0, -smoothing]
+        self._env_state = numpy.zeros(1)
+        self._hop_dt = HOP / rate
+        self._average_keep = math.exp(-self._hop_dt / KICK_AVERAGE_S)
+        self._since_hop = 0                 # samples since the last envelope reading
+        self._recent = collections.deque(maxlen=KICK_RISE_HOPS)
+        self._since_kick = float('inf')
+        self.history = collections.deque([0.0], maxlen=40)
+        # Read by tools/bass_meter.py and the tests:
+        self.envelope = 0.0                 # kick-band RMS at the last reading
+        self.average = 0.0                  # its recent average
+        self.level_envelope = 0.0           # envelope with the slow release
+        self.level = 0.0                    # level_envelope scaled to 0..1
+        self.flash = 0.0
+        self._frame_flash = 0.0
+        self.kicks = 0                      # kicks detected so far
 
-    def resize(self, history_len, recent_len):
-        if self.history.maxlen != history_len:
-            self.history = collections.deque(self.history, maxlen=history_len)
-        if self.recent.maxlen != recent_len:
-            self.recent = collections.deque(self.recent, maxlen=recent_len)
+    def process(self, mono, config):
+        """Analyse the samples that arrived since the last frame; return this frame's brightness."""
+        if self.history.maxlen != config['decay_len']:
+            self.history = collections.deque(self.history, maxlen=config['decay_len'])
+        self._frame_flash = self.flash
+        if len(mono):
+            with numpy.errstate(under='ignore'):
+                band, self._band_state = sosfilt(self._sos, mono, zi=self._band_state)
+                power, self._env_state = lfilter(self._env_b, self._env_a, band * band,
+                                                 zi=self._env_state)
+            first = HOP - self._since_hop - 1
+            self._since_hop = (self._since_hop + len(mono)) % HOP
+            for i in range(first, len(power), HOP):
+                self._step(math.sqrt(max(float(power[i]), 0.0)), config)
 
-    def update(self, samples):
-        amplitude = float(numpy.sum(numpy.absolute(filtfilt(self._b, self._a, samples))))
-        self.history.append(amplitude)
-        self.recent.append(amplitude)
-        quietest = min(self.history)
+        self.history.append(self.level_envelope)
         loudest = max(self.history)
-        if loudest - quietest < 1e-9:
-            # Silence (or a perfectly steady sound): nothing to react to.
-            return 0.0
-        average = sum(self.recent) / len(self.recent)
-        return max(0.0, min(1.0, (average - quietest) / (loudest - quietest)))
+        if loudest > 1e-9 and loudest > config['noise_floor']:
+            self.level = min(1.0, self.level_envelope / loudest)
+        else:
+            self.level = 0.0
+        return max(self._frame_flash, config['level_weight'] * self.level)
+
+    def _step(self, envelope, config):
+        """One envelope reading, every HOP samples."""
+        dt = self._hop_dt
+        self.envelope = envelope
+        self.average = self._average_keep * self.average + (1 - self._average_keep) * envelope
+        self.flash *= math.exp(-dt / config['kick_decay_s'])
+        self._since_kick += dt
+
+        recent_low = min(self._recent) if self._recent else 0.0
+        self._recent.append(envelope)
+        if (envelope > config['kick_sensitivity'] * recent_low and envelope > self.average
+                and envelope > config['noise_floor'] and self._since_kick >= KICK_MIN_GAP_S):
+            self.flash = 1.0
+            self._frame_flash = 1.0
+            self.kicks += 1
+            self._since_kick = 0.0
+
+        if envelope <= config['noise_floor']:
+            envelope = 0.0
+        self.level_envelope = max(envelope, self.level_envelope * math.exp(-dt / config['release_s']))
+
+
+def shape_brightness(value, config):
+    """Music mode: apply gamma (so the in-between is darker and beats stand out) and the floor."""
+    value = max(0.0, min(1.0, value))
+    floor = config['min_brightness']
+    return floor + (1.0 - floor) * value ** config['gamma']
 
 
 def pulse_brightness(position, pulsewidth):
@@ -539,22 +644,21 @@ class Arduino:
     """The serial link to the Arduino. Works with both firmware protocols (see START_BYTE)."""
 
     def __init__(self, port=SERIAL_PORT):
-        try:
-            # exclusive: a second copy of this script can't open the port and
-            # mix its frames in with ours.
-            self.serial = serial.Serial(port, SERIAL_BAUD, write_timeout=SERIAL_WRITE_TIMEOUT,
-                                        timeout=5, exclusive=True)
-        except serial.SerialException as e:
-            logger.error("Can't open %s (%s). Is another copy of led_interface.py running?", port, e)
-            sys.exit(1)
         self._next_send = 0.0
         self._ack_pending = False
         self._missed_acks = 0
         self._last_missed_report = None
-        # Opening the port restarts the Arduino, which then introduces itself.
+        # Opening the port restarts the Arduino, which then introduces itself. At
+        # the wrong speed that comes out as garbage, so try the older speed next.
         logger.info('Waiting for the Arduino on %s...', port)
-        greeting = self._readline()
-        logger.info('Arduino says: %s', greeting or '(nothing within 5 seconds)')
+        for baud in (SERIAL_BAUD, OLD_SERIAL_BAUD, None):
+            self.serial = self._open(port, baud or SERIAL_BAUD)
+            greeting = self._readline()
+            if baud is None or greeting == 'Program Started':
+                break
+            self.serial.close()
+        self.baud = baud or SERIAL_BAUD
+        logger.info('Arduino says: %s (at %d baud)', greeting or '(nothing within 5 seconds)', self.baud)
         self.serial.timeout = 0.5
         second_line = self._readline()
         if second_line == PROTOCOL_2_GREETING:
@@ -564,6 +668,17 @@ class Arduino:
         else:
             self.protocol = 2 if self._answers_protocol_2() else 1
         logger.info('Arduino firmware uses protocol %d', self.protocol)
+
+    @staticmethod
+    def _open(port, baud):
+        try:
+            # exclusive: a second copy of this script can't open the port and
+            # mix its frames in with ours.
+            return serial.Serial(port, baud, write_timeout=SERIAL_WRITE_TIMEOUT,
+                                 timeout=5, exclusive=True)
+        except serial.SerialException as e:
+            logger.error("Can't open %s (%s). Is another copy of led_interface.py running?", port, e)
+            sys.exit(1)
 
     def _readline(self):
         return self.serial.readline().decode('ascii', errors='replace').strip()
@@ -657,8 +772,10 @@ def run():
     config_file = ConfigFile()
     images = ImageFrames()
     frames = FrameBuilder()
-    loudness = Loudness()
+    bass = BassAnalyzer()
     audio = AudioInput()
+    reported_problems = 0
+    last_problem_report = time.monotonic()
 
     custom_colors = read_custom_colors()
     last_pattern_change = time.time()
@@ -676,9 +793,8 @@ def run():
             while audio.is_active():
                 heartbeat.beat()
                 config = config_file.reload()
-                loudness.resize(config['decay_len'], config['decay_len_s'])
 
-                if audio.samples is None:
+                if not audio.got_audio:
                     if not waiting:
                         logger.info('Waiting for audio...')
                         waiting = True
@@ -707,13 +823,20 @@ def run():
                 frame_number = (frame_number + 1) % 40
 
                 try:
-                    level = loudness.update(audio.samples)
+                    level = bass.process(audio.take(), config)
                 except (ArithmeticError, ValueError) as e:
                     logger.error('Audio maths failed (%s); restarting the stream', e)
                     break
 
+                if time.monotonic() - last_problem_report >= AUDIO_PROBLEM_REPORT:
+                    if audio.problems > reported_problems:
+                        logger.warning('%d audio buffer(s) overran or underran in the last %d s',
+                                       audio.problems - reported_problems, AUDIO_PROBLEM_REPORT)
+                    reported_problems = audio.problems
+                    last_problem_report = time.monotonic()
+
                 if config['mode'] == 'music':
-                    brightness = level
+                    brightness = shape_brightness(level, config)
                 elif config['mode'] == 'pulse':
                     brightness = pulse_brightness(frames.position, config['pulsewidth'])
                 else:

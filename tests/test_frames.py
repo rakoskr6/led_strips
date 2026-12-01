@@ -131,29 +131,118 @@ class ImageTest(unittest.TestCase):
         self.assertEqual(shown, [10, 10, 10, 20, 20, 20, 10])
 
 
-class LoudnessTest(unittest.TestCase):
+RATE = 32000
+
+
+def kick(n):
+    """A synthetic kick drum: a falling ~110 to 50 Hz thump that dies away."""
+    t = numpy.arange(n) / RATE
+    freq = 50 + 60 * numpy.exp(-t / 0.03)
+    return 0.6 * numpy.sin(2 * numpy.pi * numpy.cumsum(freq) / RATE) * numpy.exp(-t / 0.12)
+
+
+def music(seconds, kicks_at=(), bass=0.15, hiss=0.003, seed=0):
+    """A steady 73 Hz bass line, a 440 Hz note, hiss, and kicks at the given times."""
+    n = int(seconds * RATE)
+    t = numpy.arange(n) / RATE
+    x = (bass * numpy.sin(2 * numpy.pi * 73 * t) + 0.05 * numpy.sin(2 * numpy.pi * 440 * t)
+         + numpy.random.default_rng(seed).normal(0, hiss, n))
+    for at in kicks_at:
+        i = int(at * RATE)
+        m = min(int(0.4 * RATE), n - i)
+        x[i:i + m] += kick(m)
+    return x
+
+
+def run_analyzer(signal, config, chunk=RATE // 33):
+    """Feed the analyser like the main loop does; return (brightness per frame, analyser)."""
+    analyzer = li.BassAnalyzer(RATE)
+    shown = [li.shape_brightness(analyzer.process(signal[i:i + chunk], config), config)
+             for i in range(0, len(signal) - chunk + 1, chunk)]
+    return numpy.array(shown), analyzer
+
+
+class BassAnalyzerTest(unittest.TestCase):
 
     def setUp(self):
         self.old_err = numpy.seterr(all='raise')   # as in led_interface.main()
+        self.config = dict(li.DEFAULT_CONFIG, mode='music')
 
     def tearDown(self):
         numpy.seterr(**self.old_err)
 
     def test_silence_is_dark_and_raises_nothing(self):
-        loudness = li.Loudness()
-        loudness.resize(40, 3)
-        values = {loudness.update(numpy.zeros(2048, numpy.float32)) for _ in range(50)}
-        self.assertEqual(values, {0.0})
+        shown, analyzer = run_analyzer(numpy.zeros(3 * RATE), self.config)
+        self.assertEqual(set(shown), {0.0})
+        self.assertEqual(analyzer.kicks, 0)
 
-    def test_music_stays_between_0_and_1(self):
-        loudness = li.Loudness()
-        loudness.resize(40, 3)
+    def test_no_new_audio_is_fine(self):
+        analyzer = li.BassAnalyzer(RATE)
+        analyzer.process(music(1, kicks_at=[0.5]), self.config)
+        before = analyzer.flash
+        value = analyzer.process(numpy.zeros(0), self.config)
+        self.assertEqual(analyzer.flash, before)
+        self.assertTrue(0 <= value <= 1)
+
+    def test_every_kick_is_found_and_flashes_full(self):
+        kicks = numpy.arange(1.0, 6.0, 0.5)
+        shown, analyzer = run_analyzer(music(6, kicks), self.config)
+        # One onset when the bass line starts, then one per kick.
+        self.assertEqual(analyzer.kicks, 1 + len(kicks))
+        for at in kicks:
+            frame = int(at * 33)
+            with self.subTest(kick_at=at):
+                self.assertEqual(max(shown[frame:frame + 3]), 1.0)
+
+    def test_fast_and_double_kicks_over_loud_bass(self):
+        for name, kicks in [('every 250 ms', numpy.arange(1.0, 5.0, 0.25)),
+                            ('pairs 150 ms apart', [t for b in numpy.arange(1.0, 5.0, 0.5) for t in (b, b + 0.15)])]:
+            with self.subTest(name):
+                _, analyzer = run_analyzer(music(5, kicks, bass=0.3), self.config)
+                self.assertEqual(analyzer.kicks, 1 + len(kicks))
+
+    def test_dark_between_kicks(self):
+        shown, _ = run_analyzer(music(6, numpy.arange(1.0, 6.0, 0.5)), self.config)
+        # Just before each kick (after the flash has faded) the bass line alone is dim.
+        before_kicks = [shown[int(at * 33) - 2] for at in numpy.arange(1.5, 6.0, 0.5)]
+        self.assertLess(max(before_kicks), 0.15)
+
+    def test_held_bass_note_is_steady(self):
+        shown, analyzer = run_analyzer(music(4), self.config)
+        settled = shown[33:]
+        self.assertLess(settled.max() - settled.min(), 0.1)
+        self.assertGreater(settled.min(), 0.1)          # but visible
+        self.assertLessEqual(analyzer.kicks, 1)         # only the note starting
+
+    def test_noise_floor_silences_hiss(self):
+        hiss = music(3, bass=0, seed=1)
+        _, analyzer = run_analyzer(hiss, self.config)
+        self.assertGreater(analyzer.kicks, 0)           # without a floor, hiss looks like music
+        shown, analyzer = run_analyzer(hiss, dict(self.config, noise_floor=0.002))
+        self.assertEqual(analyzer.kicks, 0)
+        self.assertEqual(shown.max(), 0.0)
+        # ...and the floor doesn't hide real kicks
+        _, analyzer = run_analyzer(music(3, [1.0, 1.5, 2.0]), dict(self.config, noise_floor=0.002))
+        self.assertEqual(analyzer.kicks, 4)
+
+    def test_chunk_size_does_not_matter(self):
+        signal = music(4, numpy.arange(1.0, 4.0, 0.5))
+        counts = {run_analyzer(signal, self.config, chunk)[1].kicks for chunk in (100, 512, 970, 4000)}
+        self.assertEqual(len(counts), 1)
+
+    def test_loud_noise_stays_between_0_and_1(self):
         rng = numpy.random.default_rng(3)
-        values = [loudness.update((rng.normal(0, 0.2, 2048) * (i % 10)).astype(numpy.float32))
-                  for i in range(100)]
-        self.assertGreaterEqual(min(values), 0)
-        self.assertLessEqual(max(values), 1)
-        self.assertGreater(max(values), 0.5)
+        shown, _ = run_analyzer(rng.normal(0, 0.5, 3 * RATE) * numpy.repeat(rng.random(30), RATE // 10),
+                                self.config)
+        self.assertGreaterEqual(shown.min(), 0)
+        self.assertLessEqual(shown.max(), 1)
+
+    def test_shape_brightness(self):
+        config = dict(self.config, gamma=2.0, min_brightness=0.1)
+        self.assertEqual(li.shape_brightness(0, config), 0.1)
+        self.assertEqual(li.shape_brightness(1, config), 1.0)
+        self.assertAlmostEqual(li.shape_brightness(0.5, config), 0.1 + 0.9 * 0.25)
+        self.assertEqual(li.shape_brightness(5, config), 1.0)
 
 
 if __name__ == '__main__':

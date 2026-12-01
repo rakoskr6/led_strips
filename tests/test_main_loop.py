@@ -80,7 +80,7 @@ class MainLoopTest(unittest.TestCase):
 
                 # Serial port: right settings, opened exclusively.
                 self.assertEqual(open_kwargs[0]['port'], '/dev/ttyACM0')
-                self.assertEqual(open_kwargs[0]['baud'], 500000)
+                self.assertEqual(open_kwargs[0]['baud'], 1000000)
                 self.assertIs(open_kwargs[0]['exclusive'], True)
                 # Audio: 2 channels of float32 at 32 kHz, passed through to the output.
                 self.assertEqual((opened[0]['format'], opened[0]['channels'], opened[0]['rate'],
@@ -103,7 +103,9 @@ class MainLoopTest(unittest.TestCase):
 
 
     def test_old_firmware_gets_protocol_1(self):
-        writes, _, _, _ = run_lights({'mode': 'music'}, protocol=1)
+        writes, open_kwargs, _, _ = run_lights({'mode': 'music'}, protocol=1)
+        # Tried the new speed first, got garbage, then the old speed.
+        self.assertEqual([k['baud'] for k in open_kwargs], [1000000, 500000])
         # Starts with the resync burst, then waits for it to settle.
         self.assertEqual(writes[0][1], bytes([li.RESYNC_BYTE]) * li.FRAME_LENGTH)
         self.assertGreaterEqual(writes[1][0] - writes[0][0], li.RESYNC_SETTLE - 0.002)
@@ -152,6 +154,9 @@ class ScriptedSerial:
         self.log.append(('reset',))
 
     def flush(self):
+        pass
+
+    def close(self):
         pass
 
 

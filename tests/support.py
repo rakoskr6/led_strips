@@ -78,8 +78,13 @@ def fake_serial_class(frames_wanted, writes, open_kwargs, protocol=2):
     class FakeSerial:
         def __init__(self, port, baud, **kwargs):
             open_kwargs.append(dict(kwargs, port=port, baud=baud))
-            second = b'protocol 2\r\n' if protocol == 2 else b'1501\r\n'
-            self.lines = [b'Program Started\r\n', second]
+            # Protocol 2 firmware runs at 1,000,000 baud, the old firmware at 500,000;
+            # at the wrong speed its greeting is garbage.
+            if baud == (1000000 if protocol == 2 else 500000):
+                second = b'protocol 2\r\n' if protocol == 2 else b'1501\r\n'
+                self.lines = [b'Program Started\r\n', second]
+            else:
+                self.lines = [b'\xf8\x80\x00\r\n']
             self.acks = 0
             self.timeout = kwargs.get('timeout')
 

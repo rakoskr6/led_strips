@@ -22,6 +22,7 @@ network can follow along.
 | `pixelblaze.js` | Pattern that runs on the Pixelblazes |
 | `led_solid.py` | Hardware test that fades the whole strip |
 | `website_*_volume.sh` | Get and set the input volume (used by the website) |
+| `tools/bass_meter.py` | Shows how music mode would react to a recording; for tuning (see [setup/README.md](setup/README.md#music-mode-how-the-lights-follow-the-bass)) |
 | `setup/` | Everything else the Pi needs: firewall, SSH, sound card, the systemd service, the website's Apache config, dynamic DNS. See [setup/README.md](setup/README.md) |
 
 ## Setup (Raspberry Pi OS, Python 3)

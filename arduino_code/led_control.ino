@@ -16,7 +16,8 @@
 // until the Pi restarted.)
 //
 // At startup it prints "Program Started" and "protocol 2" on separate lines, which
-// led_interface.py reads to tell this firmware from the old one.
+// led_interface.py reads to tell this firmware from the old one. Serial runs at
+// 1,000,000 baud (the first protocol 2 firmware and protocol 1 used 500,000).
 
 #include <FastLED.h>
 
@@ -116,7 +117,9 @@ void setup() {
   FastLED.setBrightness(BRIGHTNESS);
   currentPalette = ChristmasPalette_p;
 
-  Serial.begin(500000);
+  // 1,000,000 baud is exact on a 16 MHz Mega (500,000 before Dec 2026): a frame
+  // takes ~15 ms to arrive instead of ~30, so ~33 frames a second.
+  Serial.begin(1000000);
 
   // Startup flash to show it booted
   fillLEDs(0, 0, 0);

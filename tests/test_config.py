@@ -68,6 +68,12 @@ class ConfigFileTest(unittest.TestCase):
         values = self.config_file.reload()
         self.assertEqual((values['gif_delay'], values['pulsewidth'], values['decay_len']), (1, 1, 1))
 
+    def test_limits_of_music_settings(self):
+        self.update(level_weight=3, min_brightness=-1, gamma=0, kick_sensitivity=0.5)
+        values = self.config_file.reload()
+        self.assertEqual((values['level_weight'], values['min_brightness'], values['gamma'],
+                          values['kick_sensitivity']), (1.0, 0.0, 0.1, 1.0))
+
     def test_missing_keys_use_defaults(self):
         self.write('{}')
         self.assertEqual(self.config_file.reload(), li.DEFAULT_CONFIG)
@@ -91,9 +97,31 @@ class SetConfigTest(unittest.TestCase):
         patcher = mock.patch.object(set_config, 'CONFIG_FILE', self.path)
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.example = os.path.join(self.tmp, 'config.example.json')
+        shutil.copy(os.path.join(REPO, 'config.example.json'), self.example)
+        patcher = mock.patch.object(set_config, 'EXAMPLE_FILE', self.example)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
+
+    def test_newer_setting_is_added_typed_like_the_example(self):
+        # A live config.json from before the setting existed
+        with open(self.path) as fd:
+            data = json.load(fd)
+        del data['gamma']
+        with open(self.path, 'w') as fd:
+            json.dump(data, fd)
+        self.run_set('gamma', '3')
+        with open(self.path) as fd:
+            self.assertEqual(json.load(fd)['gamma'], 3.0)
+
+    def test_unknown_key_still_refused(self):
+        _, err = self.run_set('no_such_setting', '1')
+        self.assertIn('unknown key', err)
+        with open(self.path) as fd:
+            self.assertNotIn('no_such_setting', json.load(fd))
 
     def run_set(self, key, value):
         out, err = io.StringIO(), io.StringIO()

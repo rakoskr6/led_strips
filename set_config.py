@@ -4,8 +4,10 @@
     set_config.py <key> <value>
 
 The value is converted to the type the setting already has in config.json
-(true/false, whole number, decimal or text). Unknown keys are ignored with a
-warning, and an invalid value leaves the file unchanged.
+(true/false, whole number, decimal or text). A setting that isn't in config.json
+yet but is in config.example.json (a newer setting) is added, typed like the
+example. Unknown keys are ignored with a warning, and an invalid value leaves
+the file unchanged.
 """
 
 import json
@@ -16,6 +18,15 @@ import tempfile
 
 # config.json sits next to this script (/opt/led_strips on the Pi).
 CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')
+EXAMPLE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.example.json')
+
+
+def example_settings():
+    try:
+        with open(EXAMPLE_FILE, 'r') as fp:
+            return json.load(fp)
+    except (OSError, ValueError):
+        return {}
 
 
 def convert(value, original_value):
@@ -65,6 +76,10 @@ def set_config(key, value):
     with open(CONFIG_FILE, 'r') as fp:
         data = json.load(fp)
 
+    if key not in data:
+        example = example_settings()
+        if key in example:
+            data[key] = example[key]
     if key in data:
         try:
             data[key] = convert(value, data[key])
