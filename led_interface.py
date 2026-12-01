@@ -318,9 +318,9 @@ class ImageFrames:
     """
 
     def __init__(self):
-        from map import coord_index_map
-        coords = numpy.array(list(coord_index_map.keys()), dtype=float)
-        indices = numpy.array(list(coord_index_map.values()))
+        from map import index_coord_map   # written by tools/map_leds.py
+        indices = numpy.array(list(index_coord_map.keys()))
+        coords = numpy.array(list(index_coord_map.values()), dtype=float)
         self._min = coords.min(axis=0)
         self._span = coords.max(axis=0) - self._min
         keep = indices < NUM_LEDS

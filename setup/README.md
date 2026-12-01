@@ -251,3 +251,55 @@ sudo alsactl store 0      # saved to /var/lib/alsa/asound.state, restored at eve
 ```
 
 `amixer sget 'Capture'` shows the input volume, which the website changes.
+
+## Mapping the LEDs with a webcam
+
+Image mode needs to know where each LED hangs, so it can colour each one from
+the matching spot of a picture. That's `map.py`. Whenever the lights are hung
+differently, make a new one with `tools/map_leds.py` and a USB webcam plugged
+into the Pi (it shows up as `/dev/video0`; `v4l2-ctl --list-devices` lists it).
+The webcam lights the LEDs one at a time and finds each one in its photo, so
+nobody has to be at the tree.
+
+1. Put the webcam somewhere it can see the whole tree from the side people look
+   at, where it won't move. Turn the room lights off.
+2. Check the framing. The lights have to be stopped, since the tool needs the Arduino:
+
+   ```bash
+   cd /opt/led_strips
+   sudo systemctl stop led-strips
+   venv/bin/python tools/map_leds.py photo       # saves ~/led_map/framing.jpg
+   ```
+
+3. Scan (a few minutes), then start the lights again:
+
+   ```bash
+   venv/bin/python tools/map_leds.py scan        # photos go in ~/led_map/<date>_<time>/
+   sudo systemctl start led-strips
+   ```
+
+4. Build `map.py` from the photos. This needs neither the webcam nor the
+   Arduino, so it can be re-run with other settings:
+
+   ```bash
+   venv/bin/python tools/map_leds.py build ~/led_map/<date>_<time>
+   ```
+
+   It says how many LEDs it found and which it didn't, and saves
+   `map_preview.jpg` in the scan folder: green numbers where LEDs were found,
+   red where a position was guessed.
+
+LEDs the webcam can't see (behind the tree) are listed in `map.py` as
+`hidden_leds`. By default their position is guessed: spread evenly between the
+nearest LEDs on either side that it did see, so the back of the tree shows
+roughly what the front shows. `build ... --hidden dark` leaves them dark in
+image mode instead. An LED found far from both of its neighbours is taken to be a
+reflection and treated the same way.
+
+If a few LEDs come out wrong, re-take just those into the same folder and build
+again: `scan --leds 120-140 --out ~/led_map/<date>_<time>`. If the LEDs bloom
+into big blobs, scan with a lower `--level` (default 120 of 254), or fix the
+exposure with `--exposure` (in the camera's own units; `v4l2-ctl -d /dev/video0 --list-ctrls`
+shows the range). `--help` lists everything.
+
+Restart the lights after `build` so image mode reads the new `map.py`.

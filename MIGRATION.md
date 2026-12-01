@@ -355,6 +355,12 @@ Not needed for the lights to work. Reviewed 2026-11-30; decisions noted on each.
   [setup/README.md](setup/README.md#the-arduino-firmware).
 - **Load images without pausing the lights** (later): load in a background thread, or shrink the
   big GIFs. The website would also stop showing "Dead" during a long load.
+- **New LED map for image mode** (Dec 2026, branch `led-mapper`, not merged yet). The old `map.py`
+  (2021) only has 285 of the 500 LEDs, and the old mapper (`~/led_mapper`) wasn't on the old card.
+  `tools/map_leds.py` maps them with a USB webcam on the Pi; LEDs it can't see (behind the tree) get a
+  position guessed from their neighbours. `python3-opencv` installed for it. Written and tested on
+  made-up photos; still to do once the lights are up: plug in the webcam, check the framing, scan,
+  build. See [setup/README.md](setup/README.md#mapping-the-leds-with-a-webcam).
 - **Website** (later): the Options page's Brightness slider and Pattern/Colour buttons do nothing
   yet; image mode has no button; `assets/dark-bootstrap/` (8.4 MB) and `assets/backup/` are unused.
 - [x] **Tidy `network.cfg`** (2026-11-30): removed the `[phue]` section, unused since Hue support

@@ -96,17 +96,17 @@ class ImageTest(unittest.TestCase):
                     self.assertEqual(len(data), FRAME_LENGTH)
 
     def test_mapping_matches_the_old_pixel_by_pixel_code(self):
-        from map import coord_index_map
+        from map import index_coord_map
         from PIL import Image
-        xs = [c[0] for c in coord_index_map]
-        ys = [c[1] for c in coord_index_map]
+        xs = [c[0] for c in index_coord_map.values()]
+        ys = [c[1] for c in index_coord_map.values()]
         min_x, min_y, max_x, max_y = min(xs), min(ys), max(xs), max(ys)
         for path in ('images/rainbowvert.png', 'images/smile.jpg', 'images/redblue.png'):
             with self.subTest(path=path):
                 image = Image.open(path).convert('RGB')
                 width, height = image.size
                 expected = [0] * li.NUM_SUBPIXELS
-                for (x, y), index in coord_index_map.items():
+                for index, (x, y) in index_coord_map.items():
                     px = int((float(x - min_x) / float(max_x - min_x)) * float(width - 1))
                     py = int((float(y - min_y) / float(max_y - min_y)) * float(height - 1))
                     expected[index * 3:index * 3 + 3] = image.getpixel((px, py))
