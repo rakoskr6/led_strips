@@ -4,6 +4,9 @@
 The webcam has to stay still for the whole scan and see the whole tree from the
 side people look at. A dark room works best. Nobody needs to be at the tree.
 
+The website's Mapping page does all of this with buttons (the `web` command
+below, through setup/led-mapper@.service). By hand:
+
 1. Check the framing. Lights every LED dim white and saves one photo:
 
        sudo systemctl stop led-strips
@@ -36,6 +39,8 @@ import datetime
 import json
 import logging
 import os
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -66,6 +71,14 @@ SPOT_WINDOW = 60                  # pixels each way from the brightest point tha
 
 # ---------------------------------------------------------------- camera + LEDs
 
+class MapError(Exception):
+    """Something the person running the mapper has to fix; the message says what."""
+
+
+def no_progress(step, done=0, total=0):
+    pass
+
+
 def check_service_stopped():
     state = subprocess.run(['systemctl', 'is-active', 'led-strips'],
                            capture_output=True, text=True).stdout.strip()
@@ -81,7 +94,7 @@ class Camera:
         self.cv2 = cv2
         self.capture = cv2.VideoCapture(device, cv2.CAP_V4L2)
         if not self.capture.isOpened():
-            sys.exit("Can't open the webcam {}. Is it plugged in? (v4l2-ctl --list-devices)".format(device))
+            raise MapError("Can't open the webcam {}. Is it plugged in? (v4l2-ctl --list-devices)".format(device))
         self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, WIDTH)
         self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, HEIGHT)
         self.capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
@@ -92,7 +105,7 @@ class Camera:
         for _ in range(30):               # let the exposure and white balance settle
             self.capture.read()
         frame = self.take()
-        print('Webcam {}: {}x{}'.format(device, frame.width, frame.height))
+        logging.info('Webcam %s: %dx%d', device, frame.width, frame.height)
 
     def take(self):
         """A fresh photo as a PIL image, taken after whatever the LEDs just changed to."""
@@ -100,7 +113,7 @@ class Camera:
             self.capture.grab()
         ok, frame = self.capture.read()
         if not ok:
-            sys.exit('The webcam stopped giving pictures')
+            raise MapError('The webcam stopped giving pictures')
         return Image.fromarray(self.cv2.cvtColor(frame, self.cv2.COLOR_BGR2RGB))
 
     def close(self):
@@ -143,28 +156,38 @@ def parse_leds(text):
     return leds
 
 
-def photo(args):
-    check_service_stopped()
-    os.makedirs(SCAN_ROOT, exist_ok=True)
+def open_hardware(args, progress):
+    """The Arduino and the webcam; the caller closes both."""
+    progress('Connecting to the Arduino')
     strip = Strip(args.port)
-    camera = Camera(args.camera, args.exposure)
     try:
+        progress('Starting the webcam')
+        return strip, Camera(args.camera, args.exposure)
+    except BaseException:
+        strip.close()
+        raise
+
+
+def photo(args, progress=no_progress):
+    """Light every LED at args.level and save one photo to args.out. Returns its path."""
+    out = args.out or os.path.join(SCAN_ROOT, 'framing.jpg')
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    strip, camera = open_hardware(args, progress)
+    try:
+        progress('Taking the photo')
         strip.show(numpy.full(li.NUM_LEDS, args.level))
-        path = os.path.join(SCAN_ROOT, 'framing.jpg')
-        camera.take().save(path, quality=92)
-        print('Saved', path)
+        camera.take().save(out, quality=92)
     finally:
         camera.close()
         strip.close()
+    return out
 
 
-def scan(args):
-    check_service_stopped()
+def scan(args, progress=no_progress):
+    """Photograph each LED in args.leds into the folder args.out (made up if None). Returns the folder."""
     out = args.out or os.path.join(SCAN_ROOT, datetime.datetime.now().strftime('%Y-%m-%d_%H%M'))
     os.makedirs(out, exist_ok=True)
-    strip = Strip(args.port)
-    camera = Camera(args.camera, args.exposure)
-    started = time.monotonic()
+    strip, camera = open_hardware(args, progress)
     try:
         strip.show(numpy.full(li.NUM_LEDS, PHOTO_LEVEL))
         camera.take().save(os.path.join(out, 'overview.jpg'), quality=92)
@@ -174,8 +197,7 @@ def scan(args):
                 camera.take().save(os.path.join(out, 'dark_{:03d}.jpg'.format(led)), quality=95)
             strip.one(led, args.level)
             camera.take().save(os.path.join(out, 'led_{:03d}.jpg'.format(led)), quality=95)
-            print('\rLED {} ({} of {})'.format(led, count + 1, len(args.leds)), end='', flush=True)
-        print()
+            progress('Photographing LED {}'.format(led), count + 1, len(args.leds))
     finally:
         camera.close()
         strip.close()
@@ -190,8 +212,7 @@ def scan(args):
                                          'camera': args.camera, 'exposure': args.exposure})
     with open(info_path, 'w') as fd:
         json.dump(info, fd, indent=1)
-    print('Took {:.0f} s. Photos in {}'.format(time.monotonic() - started, out))
-    print('Next: venv/bin/python tools/map_leds.py build', out)
+    return out
 
 
 # ---------------------------------------------------------------- finding the LEDs
@@ -277,16 +298,17 @@ def guess_hidden(found, num_leds=li.NUM_LEDS):
     return guesses
 
 
-def load_scan(scan_dir):
+def load_scan(scan_dir, progress=no_progress):
     """Yields (led, lit brightness, dark brightness) for every LED photo in a scan."""
     darks = sorted(int(name[5:8]) for name in os.listdir(scan_dir)
                    if name.startswith('dark_') and name.endswith('.jpg'))
     leds = sorted(int(name[4:7]) for name in os.listdir(scan_dir)
                   if name.startswith('led_') and name.endswith('.jpg'))
     if not darks or not leds:
-        sys.exit('No scan photos in ' + scan_dir)
+        raise MapError('No scan photos in ' + scan_dir)
     dark_cache = {}
-    for led in leds:
+    for count, led in enumerate(leds):
+        progress('Finding LED {} in its photo'.format(led), count, len(leds))
         # The all-off photo taken most recently before this LED (the nearest one for re-takes)
         ref = max((d for d in darks if d <= led), default=darks[0])
         if ref not in dark_cache:
@@ -340,18 +362,23 @@ def draw_preview(path, background, found, guesses):
     image.save(path, quality=92)
 
 
-def build(args):
+def build(args, progress=no_progress):
+    """Find the LEDs in the scan folder args.scan and write the map to args.map.
+
+    Returns a summary: how many were found, and which were dim, reflections or not seen.
+    """
     found, strength = {}, {}
     size = None
-    for led, lit, dark in load_scan(args.scan):
+    for led, lit, dark in load_scan(args.scan, progress):
         size = lit.shape[1], lit.shape[0]
         spot = find_spot(lit, dark)
         if spot:
             found[led] = spot[:2]
             strength[led] = spot[2]
     if not found:
-        sys.exit('No LED found in any photo. Look at the led_*.jpg photos: is the camera '
-                 'pointed at the tree, and are the LEDs lit?')
+        raise MapError('No LED found in any photo. Is the camera pointed at the tree, and do the LEDs '
+                       'light up in the led_*.jpg photos?')
+    progress('Writing the map')
     jumps = drop_jumps(found)
     hidden = set(range(li.NUM_LEDS)) - set(found)
     guesses = guess_hidden(found) if args.hidden == 'guess' else {}
@@ -362,17 +389,29 @@ def build(args):
     background = Image.open(overview) if os.path.exists(overview) else Image.new('RGB', size)
     preview = os.path.join(args.scan, 'map_preview.jpg')
     draw_preview(preview, background, found, guesses)
+    median = numpy.median(list(strength.values()))
+    return {
+        'found': len(found),
+        'total': li.NUM_LEDS,
+        'dim': ranges(sorted(led for led, s in strength.items() if s < 0.25 * median)),
+        'reflections': ranges(jumps),
+        'not_seen': ranges(sorted(hidden)),
+        'hidden': args.hidden,
+        'map': out,
+        'preview': preview,
+    }
 
-    print('Found {} of {} LEDs; wrote {}'.format(len(found), li.NUM_LEDS, out))
-    if strength:
-        dim = sorted(led for led, s in strength.items() if s < 0.25 * numpy.median(list(strength.values())))
-        if dim:
-            print('Dim (maybe seen through branches, check them in the preview):', ranges(dim))
-    if jumps:
-        print('Ignored as reflections (far from both neighbours):', ranges(jumps))
-    if hidden:
-        print('Not seen ({}): {}'.format('position guessed' if guesses else 'left dark', ranges(sorted(hidden))))
-    print('Preview (green = found, red = guessed):', preview)
+
+def print_build(summary):
+    print('Found {found} of {total} LEDs; wrote {map}'.format(**summary))
+    if summary['dim']:
+        print('Dim (maybe seen through branches, check them in the preview):', summary['dim'])
+    if summary['reflections']:
+        print('Ignored as reflections (far from both neighbours):', summary['reflections'])
+    if summary['not_seen']:
+        print('Not seen ({}): {}'.format('position guessed' if summary['hidden'] == 'guess' else 'left dark',
+                                         summary['not_seen']))
+    print('Preview (green = found, red = guessed):', summary['preview'])
 
 
 def ranges(leds):
@@ -384,6 +423,192 @@ def ranges(leds):
         else:
             parts.append([led, led])
     return ', '.join(str(a) if a == b else '{}-{}'.format(a, b) for a, b in parts)
+
+
+# ---------------------------------------------------------------- website jobs
+#
+# The website's Mapping page runs these through setup/led-mapper@.service
+# (`systemctl start led-mapper@scan`), which runs as krakos, stops the lights
+# while it works and starts them again afterwards. Everything goes in STATE_DIR,
+# which the website can read: status.json (polled for progress), framing.jpg,
+# and scans/<date>_<time>/ with `latest` pointing at the newest.
+
+STATE_DIR = os.environ.get('LED_MAP_DIR', '/var/lib/led-map')
+WEB_SETTINGS = os.path.join(REPO, 'map_settings.json')   # written by the website; not in git
+WEB_JOBS = ('photo', 'scan', 'build', 'apply')
+KEEP_SCANS = 3                    # older scans are deleted (~50 MB each)
+STATUS_EVERY = 0.5                # seconds between status.json updates while busy
+
+
+def web_settings(path=None):
+    """The website's settings, each checked; anything missing or wrong keeps its default."""
+    path = path or WEB_SETTINGS
+    settings = {'level': LIT_LEVEL, 'exposure': None, 'hidden': 'guess'}
+    try:
+        with open(path) as fd:
+            data = json.load(fd)
+    except FileNotFoundError:
+        return settings
+    except (OSError, ValueError) as e:
+        logging.warning("Can't read %s (%s); using the defaults", path, e)
+        return settings
+    if not isinstance(data, dict):
+        return settings
+    level = data.get('level')
+    if isinstance(level, int) and not isinstance(level, bool) and 1 <= level <= li.MAX_COLOR:
+        settings['level'] = level
+    exposure = data.get('exposure')
+    if isinstance(exposure, (int, float)) and not isinstance(exposure, bool) and 0 < exposure <= 100000:
+        settings['exposure'] = float(exposure)
+    if data.get('hidden') in ('guess', 'dark'):
+        settings['hidden'] = data['hidden']
+    return settings
+
+
+class Status:
+    """status.json, which the website polls to show what's happening."""
+
+    def __init__(self, state_dir, job):
+        self.path = os.path.join(state_dir, 'status.json')
+        self.data = {'job': job, 'state': 'running', 'step': 'Starting', 'done': 0, 'total': 0,
+                     'message': '', 'result': None, 'started': time.time()}
+        self._last_write = 0.0
+        self._write()
+
+    def progress(self, step, done=0, total=0):
+        changed = step.split(' ')[0] != self.data['step'].split(' ')[0]
+        self.data.update(step=step, done=done, total=total)
+        if changed or done == total or time.monotonic() - self._last_write >= STATUS_EVERY:
+            self._write()
+
+    def finish(self, state, message, result=None):
+        self.data.update(state=state, message=message, result=result, finished=time.time())
+        self._write()
+
+    def _write(self):
+        self.data['updated'] = time.time()
+        tmp = self.path + '.tmp'
+        with open(tmp, 'w') as fd:
+            json.dump(self.data, fd)
+        os.replace(tmp, self.path)
+        self._last_write = time.monotonic()
+
+
+def latest_scan(state_dir):
+    link = os.path.join(state_dir, 'latest')
+    if not os.path.isdir(link):
+        raise MapError('There is no scan yet. Scan the tree first.')
+    return os.path.realpath(link)
+
+
+def build_scan(scan_dir, hidden, progress):
+    """Build scan_dir/map.py and remember the summary in scan_dir/summary.json."""
+    summary = build(argparse.Namespace(scan=scan_dir, hidden=hidden, map=os.path.join(scan_dir, 'map.py')),
+                    progress)
+    summary['scan'] = os.path.basename(scan_dir)
+    summary['built'] = time.time()
+    with open(os.path.join(scan_dir, 'summary.json'), 'w') as fd:
+        json.dump(summary, fd)
+    return summary
+
+
+def prune_scans(scans_dir, keep=KEEP_SCANS):
+    for name in sorted(os.listdir(scans_dir))[:-keep]:
+        shutil.rmtree(os.path.join(scans_dir, name), ignore_errors=True)
+
+
+def apply_map(scan_dir, repo=REPO):
+    """Put the scan's map.py in place for image mode, keeping the old one as map.py.old."""
+    source = os.path.join(scan_dir, 'map.py')
+    if not os.path.exists(source):
+        raise MapError('The latest scan has no map yet. Build it first.')
+    namespace = {}
+    with open(source) as fd:
+        exec(compile(fd.read(), source, 'exec'), namespace)   # our own file; make sure it loads
+    if not namespace.get('index_coord_map'):
+        raise MapError('The new map is empty')
+    target = os.path.join(repo, 'map.py')
+    if os.path.exists(target):
+        shutil.copyfile(target, target + '.old')
+    shutil.copyfile(source, target + '.tmp')
+    os.replace(target + '.tmp', target)
+    return len(namespace['index_coord_map'])
+
+
+def _stop(signum, frame):
+    raise KeyboardInterrupt     # systemctl stop: clean up (LEDs off, camera closed) on the way out
+
+
+def web(args):
+    state_dir = args.state_dir
+    os.makedirs(state_dir, exist_ok=True)
+    signal.signal(signal.SIGTERM, _stop)
+    status = Status(state_dir, args.job)
+    settings = web_settings()
+    hardware = dict(port=li.SERIAL_PORT, camera='/dev/video0', exposure=settings['exposure'])
+    try:
+        result = None
+        if args.job == 'photo':
+            photo(argparse.Namespace(level=PHOTO_LEVEL, out=os.path.join(state_dir, 'framing.jpg'), **hardware),
+                  status.progress)
+            message = 'Framing photo taken'
+        elif args.job == 'scan':
+            scans = os.path.join(state_dir, 'scans')
+            out = os.path.join(scans, datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S'))
+            scan(argparse.Namespace(level=settings['level'], leds=list(range(li.NUM_LEDS)), out=out, **hardware),
+                 status.progress)
+            link = os.path.join(state_dir, 'latest')
+            os.symlink(os.path.relpath(out, state_dir), link + '.tmp')
+            os.replace(link + '.tmp', link)
+            prune_scans(scans)
+            result = build_scan(out, settings['hidden'], status.progress)
+            message = 'Scan finished: found {found} of {total} LEDs'.format(**result)
+        elif args.job == 'build':
+            result = build_scan(latest_scan(state_dir), settings['hidden'], status.progress)
+            message = 'Map rebuilt: found {found} of {total} LEDs'.format(**result)
+        else:
+            status.progress('Putting the new map in place')
+            count = apply_map(latest_scan(state_dir))
+            message = 'Image mode now uses the new map ({} LEDs)'.format(count)
+        status.finish('done', message, result)
+    except KeyboardInterrupt:
+        status.finish('cancelled', 'Stopped before it finished')
+    except MapError as e:
+        status.finish('failed', str(e))
+        sys.exit(1)
+    except SystemExit:
+        # li.Arduino exits when it can't open the serial port
+        status.finish('failed', "Couldn't open the Arduino on {}".format(li.SERIAL_PORT))
+        raise
+    except Exception as e:
+        status.finish('failed', 'Unexpected error: {}'.format(e))
+        raise
+
+
+# ---------------------------------------------------------------- command line
+
+def print_progress(step, done=0, total=0):
+    if total:
+        print('\r{} ({} of {})   '.format(step, done, total), end='' if done < total else '\n', flush=True)
+    else:
+        print(step)
+
+
+def cli_photo(args):
+    check_service_stopped()
+    print('Saved', photo(args, print_progress))
+
+
+def cli_scan(args):
+    check_service_stopped()
+    started = time.monotonic()
+    out = scan(args, print_progress)
+    print('Took {:.0f} s. Photos in {}'.format(time.monotonic() - started, out))
+    print('Next: venv/bin/python tools/map_leds.py build', out)
+
+
+def cli_build(args):
+    print_build(build(args, print_progress))
 
 
 def main():
@@ -400,14 +625,15 @@ def main():
 
     sub = commands.add_parser('photo', help='light every LED dim and take one photo, to check the framing')
     hardware(sub, PHOTO_LEVEL)
-    sub.set_defaults(run=photo)
+    sub.add_argument('--out', help='where to save it (default {}/framing.jpg)'.format(SCAN_ROOT))
+    sub.set_defaults(run=cli_photo)
 
     sub = commands.add_parser('scan', help='photograph each LED on its own')
     hardware(sub, LIT_LEVEL)
     sub.add_argument('--leds', type=parse_leds, default=list(range(li.NUM_LEDS)),
                      help='which LEDs, e.g. 0-499 or 3,10-20 (default all)')
     sub.add_argument('--out', help='folder for the photos (default {}/<date>_<time>)'.format(SCAN_ROOT))
-    sub.set_defaults(run=scan)
+    sub.set_defaults(run=cli_scan)
 
     sub = commands.add_parser('build', help='find the LEDs in a scan and write map.py')
     sub.add_argument('scan', help='the scan folder')
@@ -415,11 +641,19 @@ def main():
                      help='LEDs the camera missed: guess a position from their neighbours (default), '
                           'or leave them dark in image mode')
     sub.add_argument('--map', help='where to write the map (default map.py in the repo)')
-    sub.set_defaults(run=build)
+    sub.set_defaults(run=cli_build)
+
+    sub = commands.add_parser('web', help="run a job for the website's Mapping page (see setup/led-mapper@.service)")
+    sub.add_argument('job', choices=WEB_JOBS)
+    sub.add_argument('--state-dir', default=STATE_DIR, help='default {}'.format(STATE_DIR))
+    sub.set_defaults(run=web)
 
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(message)s')
-    args.run(args)
+    try:
+        args.run(args)
+    except MapError as e:
+        sys.exit(str(e))
 
 
 if __name__ == '__main__':

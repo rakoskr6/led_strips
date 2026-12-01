@@ -172,9 +172,12 @@ the lights.
 | Volume slider | `website_set_volume.sh <0-100>` (`amixer`) |
 
 **What `www-data` is allowed to do**, set up by [install-website.sh](install-website.sh):
-- read `status.log` and write `config.json` in `/opt/led_strips` (that folder and
-  `config.json` are in group `www-data`; everything else there is read-only to it);
-- run exactly the two `systemctl` commands above with `sudo` ([sudoers-led-strips](sudoers-led-strips));
+- read `status.log` and write `config.json` and `map_settings.json` in `/opt/led_strips` (that
+  folder and those two files are in group `www-data`; everything else there is read-only to it);
+- run exactly these `systemctl` commands with `sudo` ([sudoers-led-strips](sudoers-led-strips)):
+  start and stop `led-strips.service`, and start and stop the four mapping jobs
+  `led-mapper@photo`, `@scan`, `@build` and `@apply` (see
+  [Mapping the LEDs](#mapping-the-leds-with-a-webcam));
 - use the sound card's mixer (it's in the `audio` group).
 
 **Everyday:**
@@ -260,6 +263,26 @@ differently, make a new one with `tools/map_leds.py` and a USB webcam plugged
 into the Pi (it shows up as `/dev/video0`; `v4l2-ctl --list-devices` lists it).
 The webcam lights the LEDs one at a time and finds each one in its photo, so
 nobody has to be at the tree.
+
+### From the website
+
+Open the website's Mapping page (`/mapping/`, also on the home page as "Map the LEDs").
+It has a button for each step below, shows progress and the photos, and a "Use this
+map" button that puts the new map in place for image mode (the old one is kept as
+`map.py.old`). Its settings (LED brightness while scanning, camera exposure, what to do
+with LEDs it can't see) are saved in `map_settings.json`.
+
+How it works: each button starts a systemd job, [led-mapper@.service](led-mapper@.service)
+(`led-mapper@photo`, `@scan`, `@build` or `@apply`), which runs `tools/map_leds.py web <job>`
+as `krakos`. **Starting a job stops the lights**, since it needs the Arduino, and the lights
+start again when the job finishes or is stopped (also when they were off before). Starting
+the lights from the home page stops a running job. The jobs write their progress
+(`status.json`) and photos to `/var/lib/led-map`, which the page reads; the three newest
+scans are kept in `scans/`, and `latest` points at the newest. Logs:
+`journalctl -u 'led-mapper@*'`. `install-website.sh` installs the job and the website's
+permission to start it.
+
+### From the command line
 
 1. Put the webcam somewhere it can see the whole tree from the side people look
    at, where it won't move. Turn the room lights off.

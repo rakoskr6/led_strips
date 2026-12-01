@@ -1,3 +1,9 @@
 # Installed to /etc/sudoers.d/led-strips (mode 0440) by setup/install-website.sh.
-# The website (www-data) may start and stop the lights service, and nothing else.
+# The website (www-data) may start and stop the lights service and the mapper's
+# four jobs (setup/led-mapper@.service), and nothing else. Each command is spelled
+# out in full, with no wildcards, so nothing else can be slipped in.
 www-data ALL=(root) NOPASSWD: /usr/bin/systemctl start led-strips.service, /usr/bin/systemctl stop led-strips.service
+www-data ALL=(root) NOPASSWD: /usr/bin/systemctl start led-mapper@photo.service, /usr/bin/systemctl stop led-mapper@photo.service
+www-data ALL=(root) NOPASSWD: /usr/bin/systemctl start led-mapper@scan.service, /usr/bin/systemctl stop led-mapper@scan.service
+www-data ALL=(root) NOPASSWD: /usr/bin/systemctl start led-mapper@build.service, /usr/bin/systemctl stop led-mapper@build.service
+www-data ALL=(root) NOPASSWD: /usr/bin/systemctl start led-mapper@apply.service, /usr/bin/systemctl stop led-mapper@apply.service

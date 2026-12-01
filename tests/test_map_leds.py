@@ -2,8 +2,10 @@
 
 import argparse
 import contextlib
+import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import sys
 import tempfile
@@ -42,7 +44,8 @@ def photo(spot=None, rng=None):
 
 
 def load_module(path):
-    spec = importlib.util.spec_from_file_location('test_map', path)
+    loader = importlib.machinery.SourceFileLoader('test_map', path)   # also for map.py.old
+    spec = importlib.util.spec_from_file_location('test_map', path, loader=loader)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -68,7 +71,9 @@ class BuildTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        scan = cls.tmp.name
+        cls.state = os.path.join(cls.tmp.name, 'state')          # like /var/lib/led-map
+        scan = cls.scan = os.path.join(cls.state, 'scans', '2026-12-01_200000')
+        os.makedirs(scan)
         rng = numpy.random.default_rng(3)
         for led in range(0, li.NUM_LEDS, map_leds.DARK_EVERY):
             photo(rng=rng).save(os.path.join(scan, 'dark_{:03d}.jpg'.format(led)), quality=95)
@@ -106,7 +111,7 @@ class BuildTest(unittest.TestCase):
 
     def test_dark_leaves_hidden_leds_out(self):
         path = os.path.join(self.tmp.name, 'map_dark.py')
-        args = argparse.Namespace(scan=self.tmp.name, hidden='dark', map=path)
+        args = argparse.Namespace(scan=self.scan, hidden='dark', map=path)
         with contextlib.redirect_stdout(io.StringIO()):
             map_leds.build(args)
         dark = load_module(path)
@@ -124,6 +129,78 @@ class BuildTest(unittest.TestCase):
                 sys.modules['map'] = old
         self.assertEqual(list(frame[:6]), [30, 60, 90] * 2)
         self.assertEqual(len(frame), li.NUM_SUBPIXELS)
+
+
+    def run_web(self, job, settings=None):
+        """Run a website job the way led-mapper@<job>.service does; returns status.json."""
+        settings_path = os.path.join(self.tmp.name, 'map_settings.json')
+        with open(settings_path, 'w') as fd:
+            json.dump(settings or {}, fd)
+        old = map_leds.WEB_SETTINGS
+        map_leds.WEB_SETTINGS = settings_path
+        try:
+            with contextlib.suppress(SystemExit), contextlib.redirect_stdout(io.StringIO()):
+                map_leds.web(argparse.Namespace(job=job, state_dir=self.state))
+        finally:
+            map_leds.WEB_SETTINGS = old
+        with open(os.path.join(self.state, 'status.json')) as fd:
+            return json.load(fd)
+
+    def test_web_build_and_apply(self):
+        latest = os.path.join(self.state, 'latest')
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(latest)
+        status = self.run_web('build')
+        self.assertEqual(status['state'], 'failed')
+        self.assertIn('no scan yet', status['message'])
+
+        os.symlink(os.path.relpath(self.scan, self.state), latest)
+        status = self.run_web('build', {'hidden': 'dark'})
+        self.assertEqual(status['state'], 'done', status['message'])
+        self.assertEqual(status['result']['found'], li.NUM_LEDS - len(HIDDEN) - 1)
+        self.assertEqual(status['result']['reflections'], str(REFLECTION))
+        self.assertTrue(os.path.exists(os.path.join(self.scan, 'map_preview.jpg')))
+        with open(os.path.join(self.scan, 'summary.json')) as fd:
+            self.assertEqual(json.load(fd)['hidden'], 'dark')
+
+        repo = os.path.join(self.tmp.name, 'repo')
+        os.makedirs(repo, exist_ok=True)
+        with open(os.path.join(repo, 'map.py'), 'w') as fd:
+            fd.write('index_coord_map = {0: (1, 2)}\n')
+        count = map_leds.apply_map(self.scan, repo)
+        self.assertEqual(count, status['result']['found'])
+        self.assertEqual(load_module(os.path.join(repo, 'map.py.old')).index_coord_map, {0: (1, 2)})
+        self.assertEqual(len(load_module(os.path.join(repo, 'map.py')).index_coord_map), count)
+
+
+class WebSettingsTest(unittest.TestCase):
+
+    def settings(self, data):
+        with tempfile.NamedTemporaryFile('w', suffix='.json') as fd:
+            fd.write(data if isinstance(data, str) else json.dumps(data))
+            fd.flush()
+            return map_leds.web_settings(fd.name)
+
+    def test_good_values_are_used(self):
+        self.assertEqual(self.settings({'level': 60, 'exposure': 150, 'hidden': 'dark'}),
+                         {'level': 60, 'exposure': 150.0, 'hidden': 'dark'})
+
+    def test_bad_values_keep_the_defaults(self):
+        defaults = {'level': map_leds.LIT_LEVEL, 'exposure': None, 'hidden': 'guess'}
+        for data in ({'level': 255, 'exposure': -1, 'hidden': 'x'}, {'level': '60', 'exposure': True},
+                     {'level': 2.5}, [], {}):
+            with self.subTest(data=data):
+                self.assertEqual(self.settings(data), defaults)
+        with self.assertLogs(level='WARNING'):
+            self.assertEqual(self.settings('not json'), defaults)
+        self.assertEqual(map_leds.web_settings('/nonexistent/map_settings.json'), defaults)
+
+    def test_prune_keeps_the_newest(self):
+        with tempfile.TemporaryDirectory() as scans:
+            for name in ('2026-12-01_1', '2026-12-02_1', '2026-12-03_1', '2026-12-04_1'):
+                os.mkdir(os.path.join(scans, name))
+            map_leds.prune_scans(scans, keep=2)
+            self.assertEqual(sorted(os.listdir(scans)), ['2026-12-03_1', '2026-12-04_1'])
 
 
 class HelpersTest(unittest.TestCase):
