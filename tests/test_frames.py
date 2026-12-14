@@ -194,6 +194,23 @@ class BassAnalyzerTest(unittest.TestCase):
             with self.subTest(kick_at=at):
                 self.assertEqual(max(shown[frame:frame + 3]), 1.0)
 
+    def test_small_kicks_flash_less(self):
+        signal = music(5, [1.0, 1.5, 2.0, 2.5, 3.0], bass=0.05)
+        for at in (2.0, 3.0):                            # two of them at 40% of the size
+            i = int(at * RATE)
+            m = int(0.4 * RATE)
+            signal[i:i + m] -= 0.6 * kick(m)
+        shown, analyzer = run_analyzer(signal, self.config)
+        self.assertEqual(analyzer.kicks, 6)
+        peak = lambda at: max(shown[int(at * 33):int(at * 33) + 3])
+        for at in (1.5, 2.5):
+            self.assertEqual(peak(at), 1.0)
+        for at in (2.0, 3.0):
+            self.assertLess(peak(at), 0.3)
+        # kick_scaling 0: every kick is a full flash, as before
+        shown, _ = run_analyzer(signal, dict(self.config, kick_scaling=0))
+        self.assertEqual(peak(2.0), 1.0)
+
     def test_fast_and_double_kicks_over_loud_bass(self):
         for name, kicks in [('every 250 ms', numpy.arange(1.0, 5.0, 0.25)),
                             ('pairs 150 ms apart', [t for b in numpy.arange(1.0, 5.0, 0.5) for t in (b, b + 0.15)])]:
@@ -236,6 +253,38 @@ class BassAnalyzerTest(unittest.TestCase):
                                 self.config)
         self.assertGreaterEqual(shown.min(), 0)
         self.assertLessEqual(shown.max(), 1)
+
+    def test_silence_goes_back_to_pattern_brightness(self):
+        config = dict(self.config, amplitude=0.7)
+        quiet = numpy.random.default_rng(2).normal(0, 0.00005, 6 * RATE)     # the line-in's hiss
+        signal = numpy.concatenate([music(2, [0.5, 1.0, 1.5]), quiet, music(1, [0.2])])
+        chunk = RATE // 20
+        analyzer = li.BassAnalyzer(RATE)
+        shown = []
+        for i in range(0, len(signal) - chunk + 1, chunk):
+            level = analyzer.process(signal[i:i + chunk], config)
+            shown.append(li.music_brightness(level, analyzer, config))
+        at = lambda seconds: shown[int(seconds * 20)]
+        # Silence from 2 s: dark until silence_s (3 s) has passed, then a 1 s fade
+        self.assertLess(at(4.5), 0.1)
+        self.assertAlmostEqual(at(5.5), 0.7 * 0.5 + at(4.5) * 0.5, delta=0.05)
+        self.assertAlmostEqual(at(7.5), 0.7)             # pattern-mode brightness
+        # Music again from 8 s: straight back to following it (a kick at 8.2 s)
+        self.assertEqual(analyzer.silent_s, 0.0)
+        self.assertLess(at(8.15), 0.5)                  # the bass line's start flashed; now dips
+        self.assertGreater(max(shown[int(8.2 * 20):int(8.4 * 20)]), 0.9)
+
+        # 0 turns it off
+        analyzer = li.BassAnalyzer(RATE)
+        for i in range(0, 8 * RATE, chunk):
+            level = analyzer.process(signal[i:i + chunk], config)
+        self.assertLess(li.music_brightness(level, analyzer, dict(config, silence_s=0)), 0.1)
+
+    def test_quiet_music_without_bass_is_not_silence(self):
+        t = numpy.arange(6 * RATE) / RATE
+        piano = 0.002 * numpy.sin(2 * numpy.pi * 440 * t)       # quiet, and nothing in the bass band
+        _, analyzer = run_analyzer(piano, self.config)
+        self.assertEqual(analyzer.silent_s, 0.0)
 
     def test_shape_brightness(self):
         config = dict(self.config, gamma=2.0, min_brightness=0.1)

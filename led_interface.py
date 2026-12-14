@@ -84,12 +84,15 @@ AUDIO_BUFFER_FRAMES = 512         # 16 ms per buffer: less delay between the mus
 AUDIO_QUEUE_BUFFERS = 64          # keep at most ~1 s of audio waiting to be analysed
 AUDIO_PROBLEM_REPORT = 60         # seconds between warnings about audio overruns/underruns
 # Bass analysis (BassAnalyzer)
+SILENCE_FADE_S = 1.0              # seconds to fade from the music to pattern-mode brightness
 KICK_BAND_HZ = (40, 120)          # the kick drum's thump; bass guitar and voices sit mostly above
 HOP = 256                         # samples between envelope readings (8 ms)
 FAST_ENVELOPE_S = 0.015           # smooths the band's power just enough to follow single hits
 KICK_RISE_HOPS = 6                # a kick is a jump above the lowest reading of the last ~50 ms...
 KICK_AVERAGE_S = 0.5              # ...to above the average over about this long
 KICK_MIN_GAP_S = 0.1              # at most one kick per 100 ms
+KICK_ATTACK_S = 0.05              # a kick's loudest moment comes within this long of finding it
+KICK_FULL_AT = 0.8                # a kick this close to the loudest recent bass flashes fully
 STREAM_TIMEOUT = 0.25             # seconds without audio before a frame counts as a stall
 MAX_STALLS = 2                    # restart the audio stream after more stalls than this
 
@@ -112,11 +115,16 @@ DEFAULT_CONFIG = {
     'release_s': 0.2,             # seconds for the bass level to fade after a hit
     'kick_sensitivity': 1.6,      # a kick is the bass jumping to this many times its recent average
     'kick_decay_s': 0.15,         # seconds for a kick's flash to fade
-    'level_weight': 0.6,          # brightness from the bass level between kicks (kicks flash to 1)
+    'kick_scaling': 1.0,          # 1: a kick flashes as bright as it is big next to the recent loudest
+                                  # bass; 0: every kick is a full flash
+    'level_weight': 0.6,          # brightness from the bass level between kicks
     'gamma': 2.0,                 # >1 darkens the in-between, so beats stand out (2 is about right for eyes)
     'min_brightness': 0.0,        # never go darker than this in music mode
-    'noise_floor': 0.0003,        # bass below this (kick-band RMS) counts as silence. The line-in's
+    'noise_floor': 0.00005,       # bass below this (kick-band RMS) counts as silence. The line-in's
                                   # hiss measured ~0.00002 (Dec 2026); see tools/bass_meter.py --noise
+    'silence_level': 0.0002,      # the whole line-in (RMS) below this is silence, not quiet music
+    'silence_s': 3.0,             # after this long silent, music mode shows the patterns at
+                                  # `amplitude` like pattern mode, until sound comes back. 0 = never
     'adjust': 1.0,                # passed to the Pixelblazes
     'pattern_time': 10,           # seconds between colour patterns
     'wireless_music': False,      # True: Pixelblazes pulse with the music too
@@ -134,9 +142,11 @@ DEFAULT_CONFIG = {
 INT_SETTINGS = {'pulsewidth', 'decay_len', 'num_runners', 'runner_length',
                 'runner_distance', 'runner_speed', 'gif_delay'}
 MIN_VALUES = {'pulsewidth': 1, 'decay_len': 1, 'gif_delay': 1, 'num_runners': 0, 'runner_length': 0,
-              'release_s': 0.01, 'kick_sensitivity': 1.0, 'kick_decay_s': 0.01, 'level_weight': 0.0,
-              'gamma': 0.1, 'min_brightness': 0.0, 'noise_floor': 0.0}
-MAX_VALUES = {'level_weight': 1.0, 'min_brightness': 1.0}
+              'release_s': 0.01, 'kick_sensitivity': 1.0, 'kick_decay_s': 0.01, 'kick_scaling': 0.0,
+              'level_weight': 0.0,
+              'gamma': 0.1, 'min_brightness': 0.0, 'noise_floor': 0.0, 'silence_level': 0.0,
+              'silence_s': 0.0}
+MAX_VALUES = {'kick_scaling': 1.0, 'level_weight': 1.0, 'min_brightness': 1.0}
 MODES = ('static', 'pulse', 'music')
 
 DEFAULT_CUSTOM_COLORS = ((1.0, 1.0, 1.0), (0.5, 0.5, 0.0))
@@ -346,6 +356,7 @@ class BassAnalyzer:
         self._since_hop = 0                 # samples since the last envelope reading
         self._recent = collections.deque(maxlen=KICK_RISE_HOPS)
         self._since_kick = float('inf')
+        self._attack_left = 0.0             # seconds left to measure the current kick's peak
         self.history = collections.deque([0.0], maxlen=40)
         # Read by tools/bass_meter.py and the tests:
         self.envelope = 0.0                 # kick-band RMS at the last reading
@@ -355,6 +366,8 @@ class BassAnalyzer:
         self.flash = 0.0
         self._frame_flash = 0.0
         self.kicks = 0                      # kicks detected so far
+        self.loudness = 0.0                 # RMS of the whole line-in over the last frame
+        self.silent_s = 0.0                 # how long the line-in has been below silence_level
 
     def process(self, mono, config):
         """Analyse the samples that arrived since the last frame; return this frame's brightness."""
@@ -362,6 +375,11 @@ class BassAnalyzer:
             self.history = collections.deque(self.history, maxlen=config['decay_len'])
         self._frame_flash = self.flash
         if len(mono):
+            self.loudness = math.sqrt(float(numpy.mean(mono * mono)))
+            if self.loudness < config['silence_level']:
+                self.silent_s += len(mono) / self.rate
+            else:
+                self.silent_s = 0.0
             with numpy.errstate(under='ignore'):
                 band, self._band_state = sosfilt(self._sos, mono, zi=self._band_state)
                 power, self._env_state = lfilter(self._env_b, self._env_a, band * band,
@@ -391,10 +409,20 @@ class BassAnalyzer:
         self._recent.append(envelope)
         if (envelope > config['kick_sensitivity'] * recent_low and envelope > self.average
                 and envelope > config['noise_floor'] and self._since_kick >= KICK_MIN_GAP_S):
-            self.flash = 1.0
-            self._frame_flash = 1.0
             self.kicks += 1
             self._since_kick = 0.0
+            self._attack_left = KICK_ATTACK_S
+
+        if self._attack_left > 0:
+            # The flash is as bright as the kick is big next to the loudest bass of the last
+            # `decay_len` frames (kick_scaling 1), or always full (kick_scaling 0). Kicks vary
+            # a little (and add to the bass line differently), so near the loudest is full.
+            loudest = KICK_FULL_AT * max(max(self.history), self.level_envelope, envelope)
+            strength = min(1.0, envelope / loudest) if loudest > 0 else 1.0
+            flash = 1.0 - config['kick_scaling'] * (1.0 - strength)
+            self.flash = max(self.flash, flash)
+            self._frame_flash = max(self._frame_flash, self.flash)
+            self._attack_left -= dt
 
         if envelope <= config['noise_floor']:
             envelope = 0.0
@@ -406,6 +434,17 @@ def shape_brightness(value, config):
     value = max(0.0, min(1.0, value))
     floor = config['min_brightness']
     return floor + (1.0 - floor) * value ** config['gamma']
+
+
+def music_brightness(level, analyzer, config):
+    """Music mode's brightness: the music, shaped. After `silence_s` of silence on the
+    line-in it fades over SILENCE_FADE_S to `amplitude` (as in pattern mode), and goes
+    straight back to the music as soon as there's sound again."""
+    brightness = shape_brightness(level, config)
+    if config['silence_s'] <= 0:
+        return brightness
+    idle = min(1.0, max(0.0, (analyzer.silent_s - config['silence_s']) / SILENCE_FADE_S))
+    return brightness + idle * (config['amplitude'] - brightness)
 
 
 def pulse_brightness(position, pulsewidth):
@@ -832,7 +871,7 @@ def run():
                     last_problem_report = time.monotonic()
 
                 if config['mode'] == 'music':
-                    brightness = shape_brightness(level, config)
+                    brightness = music_brightness(level, bass, config)
                 elif config['mode'] == 'pulse':
                     brightness = pulse_brightness(frames.position, config['pulsewidth'])
                 else:

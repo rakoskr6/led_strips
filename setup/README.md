@@ -115,9 +115,15 @@ In music mode the brightness comes from the kick drum and bass on the line-in
 2. **Level:** the bass's loudness jumps up at once and fades over `release_s`, compared with
    the loudest of the last `decay_len` frames. It gives a glow of up to `level_weight`.
 3. **Kick:** a sharp jump in the bass (to `kick_sensitivity` times its lowest point of the last
-   ~50 ms) is a kick: a full-brightness flash that fades over `kick_decay_s`.
+   ~50 ms) is a kick: a flash that fades over `kick_decay_s`. The flash is as bright as the kick
+   is big next to the loudest bass of the last `decay_len` frames (80% of it or more is a full
+   flash), so small bumps in quiet passages don't strobe the tree.
 4. The brighter of the two is shaped by `gamma` (higher = darker in between, punchier
    beats) and lifted by `min_brightness`.
+5. **Silence:** when the whole line-in (not just the bass) stays below `silence_level` for
+   `silence_s` seconds, e.g. the music is paused, the tree fades over a second to the normal
+   pattern-mode brightness (`amplitude`). The first sound after that takes it straight back to
+   following the music. Quiet music without bass is not silence: it stays in music mode.
 
 Every audio buffer is analysed (not just the latest), in 16 ms buffers, so the lights trail the
 music by roughly 50 ms.
@@ -126,16 +132,19 @@ music by roughly 50 ms.
 |---|---|---|
 | `kick_sensitivity` | 1.6 | down (1.3) if kicks are missed, up (2.0) if bass notes flash too |
 | `kick_decay_s` | 0.15 | up for longer flashes, down for sharper ones |
+| `kick_scaling` | 1.0 | down (0 = every kick a full flash, the first version's look) for more flashes |
 | `level_weight` | 0.6 | down to make only kicks show, up for more glow from the bass line |
 | `release_s` | 0.2 | up for a smoother glow, down for a choppier one |
 | `gamma` | 2.0 | up for more contrast, down (1.0 = linear) for a brighter in-between |
 | `min_brightness` | 0.0 | up (0.05) so the tree never goes fully dark |
-| `noise_floor` | 0.0003 | from a recording of the hiss (below; it measured ~0.00002), so hiss between songs stays dark. Too high and quiet music goes dark too |
+| `noise_floor` | 0.00005 | from a recording of the hiss (below; the bass band measured ~0.00004), so hiss stays dark. Too high and quiet passages go dark: 0.0003 did that to quiet songs (their bass is ~0.0001–0.0002) |
+| `silence_level` | 0.0002 | between the hiss and the quietest music on the whole line-in (measured Dec 2026: hiss ~0.00005–0.00007, quietest music 0.00055) |
+| `silence_s` | 3.0 | how long silent before the patterns come back; 0 turns it off (dark between songs) |
 | `decay_len` | 40 | frames of history that set what "loud" is (~2 s) |
 
-Change them live on the website's **Options** page (sliders for all but `noise_floor` and
-`decay_len`, plus "Back to defaults"), or with `./set_config.py <setting> <value>`. No restart
-needed either way.
+Change them live on the website's **Options** page (sliders for all but `kick_scaling`,
+`noise_floor`, `silence_level`, `silence_s` and `decay_len`, plus "Back to defaults"), or with
+`./set_config.py <setting> <value>`. No restart needed either way.
 
 **Tuning without watching the tree.** [tools/bass_meter.py](../tools/bass_meter.py) runs the
 same analysis over a recording and prints a bar per frame, with `KICK` where it found one:
@@ -145,9 +154,13 @@ sudo systemctl stop led-strips                     # the sound card is free whil
 arecord -D default -f S16_LE -r 32000 -c 2 -d 30 ~/clip.wav     # music playing
 arecord -D default -f S16_LE -r 32000 -c 2 -d 10 ~/hiss.wav     # source paused
 sudo systemctl start led-strips
-venv/bin/python tools/bass_meter.py ~/hiss.wav --noise --quiet   # suggests a noise_floor
+venv/bin/python tools/bass_meter.py ~/hiss.wav --noise --quiet   # suggests noise_floor and silence_level
+venv/bin/python tools/bass_meter.py ~/clip.wav --quiet   # quietest music on the whole line-in
 venv/bin/python tools/bass_meter.py ~/clip.wav --set kick_sensitivity=1.4
 ```
+
+The suggestions ignore a single click in the hiss recording (they use the 95th percentile).
+Check that `silence_level` comes out well below the clip's "whole line-in: quietest" figure.
 
 ## The Arduino firmware
 

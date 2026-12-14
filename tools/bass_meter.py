@@ -17,7 +17,7 @@ sound card), then analyse:
 
 Settings come from config.json (falling back to the defaults); --set overrides
 them for this run only. Record a few seconds with the music stopped (just the
-line-in's hiss) and run it with --noise to get a value for noise_floor.
+line-in's hiss) and run it with --noise to get values for noise_floor and silence_level.
 """
 
 import argparse
@@ -68,7 +68,7 @@ def main():
                         help='override a setting for this run')
     parser.add_argument('--fps', type=float, default=20, help='frames a second (default 20, as the lights run)')
     parser.add_argument('--noise', action='store_true',
-                        help='the recording is the line-in with no music: suggest a noise_floor')
+                        help='the recording is the line-in with no music: suggest noise_floor and silence_level')
     parser.add_argument('--quiet', action='store_true', help='only print the summary')
     args = parser.parse_args()
 
@@ -77,12 +77,13 @@ def main():
     config = settings(args.set)
     analyzer = li.BassAnalyzer(rate)
     step = max(1, int(rate / args.fps))
-    shown, envelopes = [], []
+    shown, envelopes, loudness = [], [], []
     for frame, start in enumerate(range(0, len(mono) - step + 1, step)):
         kicks_before = analyzer.kicks
         brightness = li.shape_brightness(analyzer.process(mono[start:start + step], config), config)
         shown.append(brightness)
         envelopes.append(analyzer.envelope)
+        loudness.append(analyzer.loudness)
         if not args.quiet:
             bar = '#' * int(round(brightness * BAR_WIDTH))
             kick = ' KICK' if analyzer.kicks > kicks_before else ''
@@ -92,18 +93,31 @@ def main():
     seconds = len(mono) / rate
     shown = numpy.array(shown)
     envelopes = numpy.array(envelopes)
+    loudness = numpy.array(loudness)
     print(f'\n{seconds:.1f} s, {len(shown)} frames at {args.fps:g} fps, rate {rate} Hz')
     print(f'kicks: {analyzer.kicks} ({analyzer.kicks / seconds * 60:.0f} a minute)')
     print('brightness: median {:.2f}, 10% of frames below {:.2f}, 10% above {:.2f}'.format(
         *numpy.percentile(shown, [50, 10, 90])))
     print('bass (kick-band RMS): median {:.4f}, 99th percentile {:.4f}, max {:.4f}'.format(
         *numpy.percentile(envelopes, [50, 99, 100])))
+    print('whole line-in (RMS): quietest {:.5f}, 1% of frames below {:.5f}, median {:.5f}  '
+          '(silence_level {:.5f}: frames below it count as silence)'.format(
+              loudness.min(), *numpy.percentile(loudness, [1, 50]), config['silence_level']))
     if args.noise:
         # Skip the first half second: the filter settling and the click as recording starts.
         settled = envelopes[int(0.5 * args.fps):]
-        suggestion = 1.5 * settled.max()
-        print(f'loudest hiss after the first 0.5 s: {settled.max():.6f}')
+        # 95th percentile, not the max, so a single click doesn't set it (same for silence_level below).
+        bass_hiss = numpy.percentile(settled, 95)
+        suggestion = 2.5 * bass_hiss
+        print(f'bass hiss: {bass_hiss:.6f} (95th percentile; loudest {settled.max():.6f})')
         print(f'\nSuggested noise_floor: {suggestion:.6f}  (./set_config.py noise_floor {suggestion:.6f})')
+        quiet = loudness[int(0.5 * args.fps):]
+        # A click during real silence only brings the music look back for silence_s seconds.
+        hiss = numpy.percentile(quiet, 95)
+        silence = 4 * hiss
+        print(f'hiss on the whole line-in: {hiss:.6f} (95th percentile; loudest {quiet.max():.6f})')
+        print(f'Suggested silence_level: {silence:.6f}  (./set_config.py silence_level {silence:.6f}); '
+              'check it is well below the quietest music (run this on a music clip)')
 
 
 if __name__ == '__main__':

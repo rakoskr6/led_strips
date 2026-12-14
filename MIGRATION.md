@@ -357,8 +357,10 @@ Not needed for the lights to work. Reviewed 2026-11-30; decisions noted on each.
   `music-controls` on the website; running on the Pi, not merged yet). Kick drum detection with
   a full flash per kick, a steady bass glow between, gamma for contrast, every audio buffer
   analysed, 16 ms buffers for less lag; sliders on the website's Options page. 1,000,000 baud
-  was tried and gave nothing (the Mega's USB chip tops out at ~52 kB/s). Still to do: tune the
-  defaults against a recording of real music with `tools/bass_meter.py`. See
+  was tried and gave nothing (the Mega's USB chip tops out at ~52 kB/s). Tuned against real
+  recordings (Dec 13): `noise_floor` lowered to 0.00005 so quiet songs don't go dark, and
+  during silence (music paused) the tree goes back to the normal patterns until sound returns,
+  and kicks flash in proportion to their size (`kick_scaling`) so it strobes less. See
   [setup/README.md](setup/README.md#music-mode-how-the-lights-follow-the-bass).
 - **Load images without pausing the lights** (later): load in a background thread, or shrink the
   big GIFs. The website would also stop showing "Dead" during a long load.
