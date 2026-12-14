@@ -120,13 +120,7 @@ In music mode the brightness comes from the kick drum and bass on the line-in
    flash), so small bumps in quiet passages don't strobe the tree.
 4. The brighter of the two is shaped by `gamma` (higher = darker in between, punchier
    beats) and lifted by `min_brightness`.
-5. **Song dynamics:** the whole line-in (bass or not) is compared with its loudest over the
-   last ~30 s (70% of it or more counts as fully loud), and the music's brightness is scaled by
-   that, times `dynamics`. A quiet intro or verse is a soft glow, the loud parts flash, and a
-   loud hit followed by quiet goes dark. Without it, the 2 s auto-gain made a quiet intro with
-   a little bass the brightest part of a song. The first song after a long gap has nothing to
-   compare with, so its quiet start isn't dimmed.
-6. **Silence:** when the whole line-in (not just the bass) stays below `silence_level` for
+5. **Silence:** when the whole line-in (not just the bass) stays below `silence_level` for
    `silence_s` seconds, e.g. the music is paused, the tree fades over a second to the normal
    pattern-mode brightness (`amplitude`). The first sound after that takes it straight back to
    following the music. Quiet music without bass is not silence: it stays in music mode.
@@ -140,7 +134,6 @@ music by roughly 50 ms.
 | `kick_decay_s` | 0.15 | up for longer flashes, down for sharper ones |
 | `kick_scaling` | 1.0 | down (0 = every kick a full flash, the first version's look) for more flashes |
 | `level_weight` | 0.6 | down to make only kicks show, up for more glow from the bass line |
-| `dynamics` | 1.0 | down (0 = every part of a song alike) if quiet passages are too dim |
 | `release_s` | 0.2 | up for a smoother glow, down for a choppier one |
 | `gamma` | 2.0 | up for more contrast, down (1.0 = linear) for a brighter in-between |
 | `min_brightness` | 0.0 | up (0.05) so the tree never goes fully dark |
@@ -150,8 +143,8 @@ music by roughly 50 ms.
 | `decay_len` | 40 | frames of history that set what "loud" is (~2 s) |
 
 Change them live on the website's **Options** page (sliders for all but `kick_scaling`,
-`dynamics`, `noise_floor`, `silence_level`, `silence_s` and `decay_len`, plus "Back to
-defaults"), or with `./set_config.py <setting> <value>`. No restart needed either way.
+`noise_floor`, `silence_level`, `silence_s` and `decay_len`, plus "Back to defaults"), or with
+`./set_config.py <setting> <value>`. No restart needed either way.
 
 **Tuning without watching the tree.** [tools/bass_meter.py](../tools/bass_meter.py) runs the
 same analysis over a recording and prints a bar per frame, with `KICK` where it found one:

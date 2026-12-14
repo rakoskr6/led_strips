@@ -280,29 +280,6 @@ class BassAnalyzerTest(unittest.TestCase):
             level = analyzer.process(signal[i:i + chunk], config)
         self.assertLess(li.music_brightness(level, analyzer, dict(config, silence_s=0)), 0.1)
 
-    def test_quiet_part_of_a_song_is_dimmer(self):
-        kicks = numpy.arange(0.5, 8.0, 0.5)
-        loud = music(8, kicks)
-        signal = numpy.concatenate([loud, 0.25 * loud])  # the same music, a quarter as loud
-        chunk = RATE // 20
-
-        def shown(config):
-            analyzer, out = li.BassAnalyzer(RATE), []
-            for i in range(0, len(signal) - chunk + 1, chunk):
-                out.append(li.music_brightness(analyzer.process(signal[i:i + chunk], config),
-                                               analyzer, config))
-            return numpy.array(out)
-        dynamic = shown(self.config)
-        flat = shown(dict(self.config, dynamics=0))
-        loud_part, quiet_part = slice(4 * 20, 8 * 20), slice(12 * 20, 16 * 20)
-        # The loud part looks about the same either way (a little darker between kicks): kicks
-        # flash fully
-        self.assertEqual(dynamic[loud_part].max(), 1.0)
-        self.assertGreater(dynamic[loud_part].mean(), 0.8 * flat[loud_part].mean())
-        # Without dynamics the quiet part looks just as bright after a moment; with it, dimmer
-        self.assertGreater(flat[quiet_part].max(), 0.9)
-        self.assertLess(dynamic[quiet_part].max(), 0.3)
-
     def test_quiet_music_without_bass_is_not_silence(self):
         t = numpy.arange(6 * RATE) / RATE
         piano = 0.002 * numpy.sin(2 * numpy.pi * 440 * t)       # quiet, and nothing in the bass band

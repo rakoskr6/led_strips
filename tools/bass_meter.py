@@ -80,7 +80,7 @@ def main():
     shown, envelopes, loudness = [], [], []
     for frame, start in enumerate(range(0, len(mono) - step + 1, step)):
         kicks_before = analyzer.kicks
-        brightness = li.music_brightness(analyzer.process(mono[start:start + step], config), analyzer, config)
+        brightness = li.shape_brightness(analyzer.process(mono[start:start + step], config), config)
         shown.append(brightness)
         envelopes.append(analyzer.envelope)
         loudness.append(analyzer.loudness)
