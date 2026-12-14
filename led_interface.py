@@ -92,6 +92,9 @@ KICK_RISE_HOPS = 6                # a kick is a jump above the lowest reading of
 KICK_AVERAGE_S = 0.5              # ...to above the average over about this long
 KICK_MIN_GAP_S = 0.1              # at most one kick per 100 ms
 KICK_ATTACK_S = 0.05              # a kick's loudest moment comes within this long of finding it
+SECTION_RELEASE_S = 0.3           # the song's loudness falls this fast after a loud moment...
+SECTION_MEMORY_S = 30.0           # ...and is compared with its loudest over roughly this long
+SECTION_FULL_AT = 0.7             # this close to the loudest counts as fully loud
 KICK_FULL_AT = 0.8                # a kick this close to the loudest recent bass flashes fully
 STREAM_TIMEOUT = 0.25             # seconds without audio before a frame counts as a stall
 MAX_STALLS = 2                    # restart the audio stream after more stalls than this
@@ -118,6 +121,7 @@ DEFAULT_CONFIG = {
     'kick_scaling': 1.0,          # 1: a kick flashes as bright as it is big next to the recent loudest
                                   # bass; 0: every kick is a full flash
     'level_weight': 0.6,          # brightness from the bass level between kicks
+    'dynamics': 1.0,              # 1: quieter parts of a song are dimmer; 0: all parts alike
     'gamma': 2.0,                 # >1 darkens the in-between, so beats stand out (2 is about right for eyes)
     'min_brightness': 0.0,        # never go darker than this in music mode
     'noise_floor': 0.00005,       # bass below this (kick-band RMS) counts as silence. The line-in's
@@ -143,10 +147,10 @@ INT_SETTINGS = {'pulsewidth', 'decay_len', 'num_runners', 'runner_length',
                 'runner_distance', 'runner_speed', 'gif_delay'}
 MIN_VALUES = {'pulsewidth': 1, 'decay_len': 1, 'gif_delay': 1, 'num_runners': 0, 'runner_length': 0,
               'release_s': 0.01, 'kick_sensitivity': 1.0, 'kick_decay_s': 0.01, 'kick_scaling': 0.0,
-              'level_weight': 0.0,
+              'level_weight': 0.0, 'dynamics': 0.0,
               'gamma': 0.1, 'min_brightness': 0.0, 'noise_floor': 0.0, 'silence_level': 0.0,
               'silence_s': 0.0}
-MAX_VALUES = {'kick_scaling': 1.0, 'level_weight': 1.0, 'min_brightness': 1.0}
+MAX_VALUES = {'kick_scaling': 1.0, 'dynamics': 1.0, 'level_weight': 1.0, 'min_brightness': 1.0}
 MODES = ('static', 'pulse', 'music')
 
 DEFAULT_CUSTOM_COLORS = ((1.0, 1.0, 1.0), (0.5, 0.5, 0.0))
@@ -368,6 +372,9 @@ class BassAnalyzer:
         self.kicks = 0                      # kicks detected so far
         self.loudness = 0.0                 # RMS of the whole line-in over the last frame
         self.silent_s = 0.0                 # how long the line-in has been below silence_level
+        self.section_loudness = 0.0         # loudness, falling over SECTION_RELEASE_S
+        self.song_loudest = 0.0             # its peak, falling over SECTION_MEMORY_S
+        self.section = 1.0                  # how loud this part of the song is, 0..1
 
     def process(self, mono, config):
         """Analyse the samples that arrived since the last frame; return this frame's brightness."""
@@ -380,6 +387,13 @@ class BassAnalyzer:
                 self.silent_s += len(mono) / self.rate
             else:
                 self.silent_s = 0.0
+            dt = len(mono) / self.rate
+            self.section_loudness = max(self.loudness,
+                                        self.section_loudness * math.exp(-dt / SECTION_RELEASE_S))
+            self.song_loudest = max(self.section_loudness,
+                                    self.song_loudest * math.exp(-dt / SECTION_MEMORY_S))
+            self.section = (min(1.0, self.section_loudness / (SECTION_FULL_AT * self.song_loudest))
+                            if self.song_loudest > 1e-9 else 1.0)
             with numpy.errstate(under='ignore'):
                 band, self._band_state = sosfilt(self._sos, mono, zi=self._band_state)
                 power, self._env_state = lfilter(self._env_b, self._env_a, band * band,
@@ -439,8 +453,13 @@ def shape_brightness(value, config):
 def music_brightness(level, analyzer, config):
     """Music mode's brightness: the music, shaped. After `silence_s` of silence on the
     line-in it fades over SILENCE_FADE_S to `amplitude` (as in pattern mode), and goes
-    straight back to the music as soon as there's sound again."""
-    brightness = shape_brightness(level, config)
+    straight back to the music as soon as there's sound again.
+
+    `dynamics` dims the quieter parts of a song: the music's brightness is scaled (before
+    gamma) by how loud this part is next to the loudest of the last ~SECTION_MEMORY_S (the
+    whole line-in, bass or not). 0 = every part as bright as the loudest."""
+    scale = 1.0 - config['dynamics'] * (1.0 - analyzer.section)
+    brightness = shape_brightness(level * scale, config)      # before gamma, so it looks even
     if config['silence_s'] <= 0:
         return brightness
     idle = min(1.0, max(0.0, (analyzer.silent_s - config['silence_s']) / SILENCE_FADE_S))
