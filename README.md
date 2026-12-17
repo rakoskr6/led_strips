@@ -17,7 +17,7 @@ network can follow along.
 | `network.cfg` | Pixelblaze addresses (not in git, see below) |
 | `status.log` | Written every second with the PID and time, so the website can tell it's running |
 | `map.py` | Where each LED sits on the tree, used for image mode. Made with `tools/map_leds.py` and a webcam on the Pi, or `tools/map_remote.py` from a laptop (see [setup/README.md](setup/README.md#mapping-the-leds-with-a-webcam)) |
-| `images/` | Pictures and GIFs for image mode |
+| `images/` | Pictures and GIFs for image mode, picked on the website's Options page. After adding one, run `venv/bin/python tools/make_thumbnails.py` to make its preview in `images/thumbs/` |
 | `arduino_code/` | FastLED firmware for the Arduino Mega; build and flash it with `make` / `make upload` (see [setup/README.md](setup/README.md#the-arduino-firmware)) |
 | `pixelblaze.js` | Pattern that runs on the Pixelblazes |
 | `led_solid.py` | Hardware test that fades the whole strip |
