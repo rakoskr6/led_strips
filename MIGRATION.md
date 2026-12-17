@@ -366,6 +366,22 @@ Not needed for the lights to work. Reviewed 2026-11-30; decisions noted on each.
   [setup/README.md](setup/README.md#music-mode-how-the-lights-follow-the-bass).
 - **Load images without pausing the lights** (later): load in a background thread, or shrink the
   big GIFs. The website would also stop showing "Dead" during a long load.
+- **New LED map for image mode** (Dec 2026, branch `led-mapper`, not merged yet). The old `map.py`
+  (2021) only has 285 of the 500 LEDs, and the old mapper (`~/led_mapper`) wasn't on the old card.
+  `tools/map_leds.py` maps them with a USB webcam on the Pi; LEDs it can't see (behind the tree) get a
+  position guessed from their neighbours. `python3-opencv` installed for it. The website has a
+  Mapping page for it (branch `led-mapper` in christmas_led_site too): buttons for each step, progress,
+  the photos, and "Use this map"; it starts systemd jobs (`led-mapper@.service`) that stop the lights
+  while they run. Written and tested on made-up photos; still to do: merge both branches, run
+  `install-website.sh` (installs the job and its sudo rules), then once the lights are up plug in
+  the webcam, check the framing, scan, use the map. See
+  [setup/README.md](setup/README.md#mapping-the-leds-with-a-webcam).
+- **Mapping from the Surface** (Dec 2026, branch `led-mapper-remote`, on top of `led-mapper`, not
+  merged yet). `tools/map_remote.py` uses the Surface's own webcam and lights the LEDs on the Pi
+  over one SSH connection (`map_leds.py serve`), then sends the map back (`map_leds.py
+  receive-map`). Tested with a stand-in Pi and the Surface's front camera; not yet against the real
+  Pi (the Surface had the old Pi's SSH host key for `pi.local`). See
+  [setup/README.md](setup/README.md#from-a-laptop-or-surface-instead).
 - **Website** (later): the Options page's Brightness slider and Pattern/Colour buttons do nothing
   yet; image mode has no button; `assets/dark-bootstrap/` (8.4 MB) and `assets/backup/` are unused.
 - [x] **Tidy `network.cfg`** (2026-11-30): removed the `[phue]` section, unused since Hue support

@@ -39,13 +39,13 @@ SERIAL_PORT = '/dev/ttyACM0'
 # Faster doesn't help: the Mega's USB chip delivers only ~52 kB/s at any baud rate
 # (1,000,000 was tried in Dec 2026), so a frame takes ~29 ms to arrive + ~20 ms to draw.
 SERIAL_BAUD = 500000
-NUM_LEDS = 500
+NUM_LEDS = 348                    # 0-347: the strip on the tree ends at 347 (mapped Dec 2026)
 NUM_SUBPIXELS = NUM_LEDS * 3      # one byte each for red, green and blue
 FRAME_COMMAND = 0                 # command byte meaning "one colour per LED follows"
 MAX_COLOR = 254                   # 255 (START_BYTE) is reserved for marking where a message starts
 SERIAL_WRITE_TIMEOUT = 1.0        # seconds; longer means the Arduino stopped reading
 # The Arduino loses any byte that arrives while FastLED.show() runs (about 15 ms
-# for 500 LEDs, with interrupts off), so we must never send while it's drawing.
+# for 500 LEDs, less for 348, with interrupts off), so we must never send while it's drawing.
 #
 # Protocol 2 (arduino_code/led_control.ino since Nov 2026): every message starts
 # with START_BYTE, and the Arduino answers ACK_BYTE once it has shown it. We wait
@@ -483,9 +483,9 @@ class ImageFrames:
     """
 
     def __init__(self):
-        from map import coord_index_map
-        coords = numpy.array(list(coord_index_map.keys()), dtype=float)
-        indices = numpy.array(list(coord_index_map.values()))
+        from map import index_coord_map   # written by tools/map_leds.py
+        indices = numpy.array(list(index_coord_map.keys()))
+        coords = numpy.array(list(index_coord_map.values()), dtype=float)
         self._min = coords.min(axis=0)
         self._span = coords.max(axis=0) - self._min
         keep = indices < NUM_LEDS

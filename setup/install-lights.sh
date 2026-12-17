@@ -17,7 +17,8 @@ reboot_needed=0
 
 echo "== 1/5 Packages =="
 apt-get -y -q install alsa-utils python3-venv python3-numpy python3-scipy python3-pil \
-    python3-serial python3-websocket python3-pyaudio | tail -1
+    python3-serial python3-websocket python3-pyaudio \
+    python3-opencv | tail -1   # opencv: only for the webcam in tools/map_leds.py
 for group in dialout audio; do           # the Arduino's serial port, the sound card
     if id -nG "$OWNER" | tr ' ' '\n' | grep -qx "$group"; then
         echo "$OWNER already in $group"

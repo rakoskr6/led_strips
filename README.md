@@ -3,7 +3,7 @@ Lights that will dance to the music for Christmas!
 
 A Raspberry Pi listens to music through an Audio Injector sound card, turns the
 loudness of the bass into brightness, and streams colours over USB to an
-Arduino Mega that drives 500 WS2812B LEDs. Pixelblaze controllers on the
+Arduino Mega that drives 348 WS2812B LEDs. Pixelblaze controllers on the
 network can follow along.
 
 ## Files
@@ -16,7 +16,7 @@ network can follow along.
 | `colorsettings.txt` | The two custom colours (first two lines, `r,g,b` from 0 to 1) |
 | `network.cfg` | Pixelblaze addresses (not in git, see below) |
 | `status.log` | Written every second with the PID and time, so the website can tell it's running |
-| `map.py` | Where each LED sits on the tree, used for image mode |
+| `map.py` | Where each LED sits on the tree, used for image mode. Made with `tools/map_leds.py` and a webcam on the Pi, or `tools/map_remote.py` from a laptop (see [setup/README.md](setup/README.md#mapping-the-leds-with-a-webcam)) |
 | `images/` | Pictures and GIFs for image mode |
 | `arduino_code/` | FastLED firmware for the Arduino Mega; build and flash it with `make` / `make upload` (see [setup/README.md](setup/README.md#the-arduino-firmware)) |
 | `pixelblaze.js` | Pattern that runs on the Pixelblazes |

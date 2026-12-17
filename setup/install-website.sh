@@ -35,7 +35,14 @@ echo "== 3/4 What the website (www-data) may do =="
 chgrp www-data "$LED" "$LED/config.json"
 chmod 2755 "$LED"
 chmod 664 "$LED/config.json"
-# Start/stop the lights service, nothing else
+# The Mapping page's settings for tools/map_leds.py (not in git)
+[ -f "$LED/map_settings.json" ] || echo '{}' > "$LED/map_settings.json"
+chown "$(stat -c %U "$LED")":www-data "$LED/map_settings.json"
+chmod 664 "$LED/map_settings.json"
+# The mapper's jobs, which the Mapping page starts (they stop the lights while they run)
+install -m 644 "$HERE/led-mapper@.service" /etc/systemd/system/led-mapper@.service
+systemctl daemon-reload
+# Start/stop the lights service and the mapper's jobs, nothing else
 visudo -cf "$HERE/sudoers-led-strips"
 install -m 440 "$HERE/sudoers-led-strips" /etc/sudoers.d/led-strips
 # Set the capture volume with amixer
@@ -44,8 +51,9 @@ systemctl restart apache2    # so Apache's processes pick up the new group
 
 echo "== 4/4 Check =="
 id www-data
-sudo -u www-data sudo -n -l | tail -2
+sudo -u www-data sudo -n -l | tail -6
 sudo -u www-data test -r "$LED/status.log" && echo "www-data can read status.log"
 sudo -u www-data test -w "$LED/config.json" && echo "www-data can write config.json"
+sudo -u www-data test -w "$LED/map_settings.json" && echo "www-data can write map_settings.json"
 sudo -u www-data test -w "$LED/led_interface.py" || echo "www-data can't change the code (good)"
 echo "Website set up: http://$(hostname).local/"

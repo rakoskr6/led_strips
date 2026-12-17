@@ -88,7 +88,7 @@ class MainLoopTest(unittest.TestCase):
                                  ('paFloat32', 2, 32000, True, True))
 
                 # Protocol 2: no resync burst; every frame is the start byte, the
-                # command byte and 1500 colour bytes, none of which is the start byte.
+                # command byte and the colour bytes, none of which is the start byte.
                 frames = writes[:FRAMES]
                 self.assertEqual(len(frames), FRAMES)
                 for _, data in frames:
@@ -107,7 +107,7 @@ class MainLoopTest(unittest.TestCase):
         # Starts with the resync burst, then waits for it to settle.
         self.assertEqual(writes[0][1], bytes([li.RESYNC_BYTE]) * li.FRAME_LENGTH)
         self.assertGreaterEqual(writes[1][0] - writes[0][0], li.RESYNC_SETTLE - 0.002)
-        # Every frame is the command byte plus 1500 colour bytes, SHOW_GAP apart.
+        # Every frame is the command byte plus the colour bytes, SHOW_GAP apart.
         frames = writes[1:FRAMES + 1]
         self.assertEqual(len(frames), FRAMES)
         for _, data in frames:
@@ -252,8 +252,9 @@ class ArduinoTest(unittest.TestCase):
             arduino = li.Arduino()
             arduino.send(bytes(li.NUM_SUBPIXELS))
             arduino.send(bytes(li.NUM_SUBPIXELS))
-        self.assertEqual(log, [('write', 1501, 0), ('reset',), ('write', 1501, li.RESYNC_BYTE), ('flush',),
-                               ('write', 1501, 0), ('flush',)])
+        n = li.FRAME_LENGTH
+        self.assertEqual(log, [('write', n, 0), ('reset',), ('write', n, li.RESYNC_BYTE), ('flush',),
+                               ('write', n, 0), ('flush',)])
 
     def test_second_copy_exits_if_port_is_busy(self):
         def busy(*args, **kwargs):

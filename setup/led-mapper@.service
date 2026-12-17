@@ -1,0 +1,32 @@
+# Runs one mapping job for the website's Mapping page: tools/map_leds.py web <job>,
+# where <job> is photo, scan, build or apply (led-mapper@scan.service, ...).
+# Installed by install-website.sh to /etc/systemd/system/. The website may start
+# and stop these four with sudo (sudoers-led-strips). By hand:
+#   sudo systemctl start led-mapper@photo      # returns straight away
+#   journalctl -u 'led-mapper@*' -f
+# Progress and photos go in /var/lib/led-map (StateDirectory below), readable by the website.
+[Unit]
+Description=LED mapper job: %i (tools/map_leds.py)
+# The mapper needs the Arduino, so starting it stops the lights (and starting the
+# lights stops the mapper). The ordering makes the lights stop before this starts.
+Conflicts=led-strips.service
+After=led-strips.service
+
+[Service]
+Type=exec
+User=krakos
+WorkingDirectory=/opt/led_strips
+ExecStart=/opt/led_strips/venv/bin/python tools/map_leds.py web %i
+# Lights back on afterwards, however the job ended ("+": run as root, to be allowed to)
+ExecStopPost=+/usr/bin/systemctl start --no-block led-strips.service
+Environment=PYTHONUNBUFFERED=1
+# /var/lib/led-map, owned by krakos, readable by everyone (the website shows the photos)
+StateDirectory=led-map
+StateDirectoryMode=0755
+# A scan takes a few minutes; give up after 30
+RuntimeMaxSec=30min
+
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes

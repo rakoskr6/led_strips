@@ -13,5 +13,7 @@ USER_LIB_PATH = $(HOME)/Arduino/libraries
 ARDUINO_LIBS  = FastLED
 MONITOR_PORT  = /dev/ttyACM0
 SIZEFLAGS     = -B    # Debian's avr-size has no -C (Arduino.mk's default)
+# Debian's avrdude keeps its config here, not where Arduino.mk looks for it
+AVRDUDE_CONF  = /etc/avrdude.conf
 
 include /usr/share/arduino/Arduino.mk

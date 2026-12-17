@@ -117,6 +117,8 @@ ENV/
 network.cfg
 # live settings, made from config.example.json
 config.json
+# the website's Mapping page settings (see setup/install-website.sh)
+map_settings.json
 *.old
 
 # temporary files written while saving status.log / config.json

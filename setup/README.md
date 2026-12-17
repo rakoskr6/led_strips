@@ -173,7 +173,7 @@ The Arduino Mega runs [arduino_code/led_control.ino](../arduino_code/led_control
 keeps its firmware when the Pi is rebuilt, so this is only needed to change it.
 
 **How the Pi talks to it (protocol 2, since 2026-11-30).** Every message starts with the
-byte `0xFF`, then a command (`0x00` + 1,500 colour bytes for a frame). Colours go up to 254,
+byte `0xFF`, then a command (`0x00` + 3 colour bytes per LED, 1,044 for 348 LEDs, for a frame). Colours go up to 254,
 so `0xFF` only ever means "a message starts here". After drawing each one, the Arduino
 sends back `K`, and the Pi waits for that before sending the next frame. That matters
 because the Arduino loses any byte that arrives while it's drawing (about 15 ms with
@@ -239,9 +239,12 @@ the lights.
 | Options page: brightness and music-mode sliders, "Back to defaults" | `set_config.py <setting> <value>` for each one changed (only the settings in the site's `options/music_settings.php`, within its ranges) |
 
 **What `www-data` is allowed to do**, set up by [install-website.sh](install-website.sh):
-- read `status.log` and write `config.json` in `/opt/led_strips` (that folder and
-  `config.json` are in group `www-data`; everything else there is read-only to it);
-- run exactly the two `systemctl` commands above with `sudo` ([sudoers-led-strips](sudoers-led-strips));
+- read `status.log` and write `config.json` and `map_settings.json` in `/opt/led_strips` (that
+  folder and those two files are in group `www-data`; everything else there is read-only to it);
+- run exactly these `systemctl` commands with `sudo` ([sudoers-led-strips](sudoers-led-strips)):
+  start and stop `led-strips.service`, and start and stop the four mapping jobs
+  `led-mapper@photo`, `@scan`, `@build` and `@apply` (see
+  [Mapping the LEDs](#mapping-the-leds-with-a-webcam));
 - use the sound card's mixer (it's in the `audio` group).
 
 **Everyday:**
@@ -319,3 +322,120 @@ sudo alsactl store 0      # saved to /var/lib/alsa/asound.state, restored at eve
 ```
 
 `amixer sget 'Capture'` shows the input volume, which the website changes.
+
+## Mapping the LEDs with a webcam
+
+Image mode needs to know where each LED hangs, so it can colour each one from
+the matching spot of a picture. That's `map.py`. Whenever the lights are hung
+differently, make a new one with `tools/map_leds.py` and a USB webcam plugged
+into the Pi (it shows up as `/dev/video0`; `v4l2-ctl --list-devices` lists it).
+The webcam lights the LEDs one at a time and finds each one in its photo, so
+nobody has to be at the tree.
+
+### From the website
+
+Open the website's Mapping page (`/mapping/`, also on the home page as "Map the LEDs").
+It has a button for each step below, shows progress and the photos, and a "Use this
+map" button that puts the new map in place for image mode (the old one is kept as
+`map.py.old`). Its settings (LED brightness while scanning, camera exposure, what to do
+with LEDs it can't see) are saved in `map_settings.json`.
+
+How it works: each button starts a systemd job, [led-mapper@.service](led-mapper@.service)
+(`led-mapper@photo`, `@scan`, `@build` or `@apply`), which runs `tools/map_leds.py web <job>`
+as `krakos`. **Starting a job stops the lights**, since it needs the Arduino, and the lights
+start again when the job finishes or is stopped (also when they were off before). Starting
+the lights from the home page stops a running job. The jobs write their progress
+(`status.json`) and photos to `/var/lib/led-map`, which the page reads; the three newest
+scans are kept in `scans/`, and `latest` points at the newest. Logs:
+`journalctl -u 'led-mapper@*'`. `install-website.sh` installs the job and the website's
+permission to start it.
+
+### From the command line
+
+1. Put the webcam somewhere it can see the whole tree from the side people look
+   at, where it won't move. Turn the room lights off.
+2. Check the framing. The lights have to be stopped, since the tool needs the Arduino:
+
+   ```bash
+   cd /opt/led_strips
+   sudo systemctl stop led-strips
+   venv/bin/python tools/map_leds.py photo       # saves ~/led_map/framing.jpg
+   ```
+
+3. Scan (a few minutes), then start the lights again:
+
+   ```bash
+   venv/bin/python tools/map_leds.py scan        # photos go in ~/led_map/<date>_<time>/
+   sudo systemctl start led-strips
+   ```
+
+4. Build `map.py` from the photos. This needs neither the webcam nor the
+   Arduino, so it can be re-run with other settings:
+
+   ```bash
+   venv/bin/python tools/map_leds.py build ~/led_map/<date>_<time>
+   ```
+
+   It says how many LEDs it found and which it didn't, and saves
+   `map_preview.jpg` in the scan folder: green numbers where LEDs were found,
+   red where a position was guessed.
+
+LEDs the webcam can't see (behind the tree) are listed in `map.py` as
+`hidden_leds`. By default their position is guessed: spread evenly between the
+nearest LEDs on either side that it did see, so the back of the tree shows
+roughly what the front shows. `build ... --hidden dark` leaves them dark in
+image mode instead. An LED found far from both of its neighbours is taken to be a
+reflection and treated the same way.
+
+If a few LEDs come out wrong, re-take just those into the same folder and build
+again: `scan --leds 120-140 --out ~/led_map/<date>_<time>`. If the LEDs bloom
+into big blobs, scan with a lower `--level` (default 120 of 254), or fix the
+exposure with `--exposure` (in the camera's own units; `v4l2-ctl -d /dev/video0 --list-ctrls`
+shows the range). `--help` lists everything.
+
+Restart the lights after `build` so image mode reads the new `map.py`.
+
+### From a laptop or Surface instead
+
+`tools/map_remote.py` does the same with the webcam of the computer you're on,
+so no webcam has to be plugged into the Pi. This computer takes the photos and
+finds the LEDs; the Pi only lights them, as told over **one SSH connection**
+(`map_leds.py serve` on the Pi, which answers each frame once it's on the strip).
+The finished map goes back the same way (`map_leds.py receive-map`), with the old
+one kept as `map.py.old`.
+
+What it needs:
+- SSH to the Pi with a key, without a password. On Windows it uses the ssh in WSL (the
+  Windows Subsystem for Linux) if that's installed, with WSL's own keys; `--ssh ssh` uses
+  Windows' own ssh instead. WSL 1 can't look up `pi.local`, so the script looks it up on
+  the Windows side and hands WSL the address: check with `wsl ssh krakos@192.168.1.219 true`.
+  If ssh says *Host key verification failed*, it remembers the old Pi's key for that name
+  or address: `ssh-keygen -R <name or address>`, then connect once and accept the new key.
+- The Pi on the same branch as this computer, so both agree on the commands.
+- `sudo` without a password for `krakos` on the Pi, so the mapper can stop the lights
+  while it scans and start them again afterwards. Without it, stop the lights from the
+  website first.
+- On the computer, Python 3 and, from the repo folder:
+
+  ```powershell
+  python -m venv venv
+  venv\Scripts\pip install numpy scipy pillow pyserial websocket-client opencv-python
+  ```
+
+Then, with the computer propped up where it sees the whole tree and won't move,
+room lights off:
+
+```powershell
+venv\Scripts\python tools\map_remote.py cameras            # a photo from each webcam, in ~\led_map
+venv\Scripts\python tools\map_remote.py photo --camera 1   # every LED dim: check the framing
+venv\Scripts\python tools\map_remote.py scan --camera 1    # a few minutes, then finds the LEDs here
+venv\Scripts\python tools\map_remote.py push ~\led_map\<date>_<time>
+```
+
+On a Surface, camera 0 is the front one and 1 the rear one. `scan` opens
+`map_preview.jpg` when it's done; `push` sends the map and restarts the lights so
+image mode uses it. `build <scan> --hidden dark` re-finds the LEDs without
+re-scanning. If photos show the previous LED (the map comes out shifted by one
+along the strip), raise `--settle` (seconds to wait for a fresh frame, default 0.3).
+Each command opens one SSH connection, and the Pi's firewall allows 4 a minute.
+`--pi user@host` (or `LED_PI`) points it at another address.
