@@ -326,3 +326,48 @@ exposure with `--exposure` (in the camera's own units; `v4l2-ctl -d /dev/video0 
 shows the range). `--help` lists everything.
 
 Restart the lights after `build` so image mode reads the new `map.py`.
+
+### From a laptop or Surface instead
+
+`tools/map_remote.py` does the same with the webcam of the computer you're on,
+so no webcam has to be plugged into the Pi. This computer takes the photos and
+finds the LEDs; the Pi only lights them, as told over **one SSH connection**
+(`map_leds.py serve` on the Pi, which answers each frame once it's on the strip).
+The finished map goes back the same way (`map_leds.py receive-map`), with the old
+one kept as `map.py.old`.
+
+What it needs:
+- SSH to the Pi with a key, without a password. On Windows it uses the ssh in WSL (the
+  Windows Subsystem for Linux) if that's installed, with WSL's own keys; `--ssh ssh` uses
+  Windows' own ssh instead. WSL 1 can't look up `pi.local`, so the script looks it up on
+  the Windows side and hands WSL the address: check with `wsl ssh krakos@192.168.1.219 true`.
+  If ssh says *Host key verification failed*, it remembers the old Pi's key for that name
+  or address: `ssh-keygen -R <name or address>`, then connect once and accept the new key.
+- The Pi on the same branch as this computer, so both agree on the commands.
+- `sudo` without a password for `krakos` on the Pi, so the mapper can stop the lights
+  while it scans and start them again afterwards. Without it, stop the lights from the
+  website first.
+- On the computer, Python 3 and, from the repo folder:
+
+  ```powershell
+  python -m venv venv
+  venv\Scripts\pip install numpy scipy pillow pyserial websocket-client opencv-python
+  ```
+
+Then, with the computer propped up where it sees the whole tree and won't move,
+room lights off:
+
+```powershell
+venv\Scripts\python tools\map_remote.py cameras            # a photo from each webcam, in ~\led_map
+venv\Scripts\python tools\map_remote.py photo --camera 1   # every LED dim: check the framing
+venv\Scripts\python tools\map_remote.py scan --camera 1    # a few minutes, then finds the LEDs here
+venv\Scripts\python tools\map_remote.py push ~\led_map\<date>_<time>
+```
+
+On a Surface, camera 0 is the front one and 1 the rear one. `scan` opens
+`map_preview.jpg` when it's done; `push` sends the map and restarts the lights so
+image mode uses it. `build <scan> --hidden dark` re-finds the LEDs without
+re-scanning. If photos show the previous LED (the map comes out shifted by one
+along the strip), raise `--settle` (seconds to wait for a fresh frame, default 0.3).
+Each command opens one SSH connection, and the Pi's firewall allows 4 a minute.
+`--pi user@host` (or `LED_PI`) points it at another address.

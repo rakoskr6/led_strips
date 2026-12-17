@@ -365,6 +365,12 @@ Not needed for the lights to work. Reviewed 2026-11-30; decisions noted on each.
   `install-website.sh` (installs the job and its sudo rules), then once the lights are up plug in
   the webcam, check the framing, scan, use the map. See
   [setup/README.md](setup/README.md#mapping-the-leds-with-a-webcam).
+- **Mapping from the Surface** (Dec 2026, branch `led-mapper-remote`, on top of `led-mapper`, not
+  merged yet). `tools/map_remote.py` uses the Surface's own webcam and lights the LEDs on the Pi
+  over one SSH connection (`map_leds.py serve`), then sends the map back (`map_leds.py
+  receive-map`). Tested with a stand-in Pi and the Surface's front camera; not yet against the real
+  Pi (the Surface had the old Pi's SSH host key for `pi.local`). See
+  [setup/README.md](setup/README.md#from-a-laptop-or-surface-instead).
 - **Website** (later): the Options page's Brightness slider and Pattern/Colour buttons do nothing
   yet; image mode has no button; `assets/dark-bootstrap/` (8.4 MB) and `assets/backup/` are unused.
 - [x] **Tidy `network.cfg`** (2026-11-30): removed the `[phue]` section, unused since Hue support

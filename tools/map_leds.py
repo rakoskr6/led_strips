@@ -53,7 +53,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 import led_interface as li  # noqa: E402
 
-SCAN_ROOT = os.path.expanduser('~/led_map')
+SCAN_ROOT = os.path.join(os.path.expanduser('~'), 'led_map')
 SCAN_INFO = 'scan.json'
 WIDTH, HEIGHT = 1280, 720         # asked of the webcam; it may pick something close
 LIT_LEVEL = 120                   # brightness of the LED being found (of MAX_COLOR); brighter blooms more
@@ -89,18 +89,30 @@ def check_service_stopped():
 
 
 class Camera:
-    def __init__(self, device, exposure=None):
+    """A webcam: /dev/video0 on the Pi (V4L2), or a number (0, 1, ...) on Windows (DirectShow).
+
+    settle: also throw frames away for at least this many seconds after a change.
+    Windows keeps a few frames queued, so a fixed number of frames isn't enough there.
+    """
+
+    def __init__(self, device, exposure=None, settle=0.0):
         import cv2
         self.cv2 = cv2
-        self.capture = cv2.VideoCapture(device, cv2.CAP_V4L2)
+        self.settle = settle
+        windows = sys.platform == 'win32'
+        if isinstance(device, str) and device.isdigit():
+            device = int(device)
+        self.capture = cv2.VideoCapture(device, cv2.CAP_DSHOW if windows else cv2.CAP_V4L2)
         if not self.capture.isOpened():
-            raise MapError("Can't open the webcam {}. Is it plugged in? (v4l2-ctl --list-devices)".format(device))
+            hint = 'try --camera 0 or 1' if windows else 'v4l2-ctl --list-devices'
+            raise MapError("Can't open the webcam {}. Is it plugged in? ({})".format(device, hint))
         self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, WIDTH)
         self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, HEIGHT)
         self.capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         if exposure is not None:
-            # V4L2: 1 = manual, 3 = automatic. Units depend on the camera (often 100 µs steps).
-            self.capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)
+            # V4L2: 1 = manual, 3 = automatic; units depend on the camera (often 100 µs steps).
+            # DirectShow: 0.25 = manual; exposure is log2 of seconds (-6 = 1/64 s).
+            self.capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25 if windows else 1)
             self.capture.set(cv2.CAP_PROP_EXPOSURE, exposure)
         for _ in range(30):               # let the exposure and white balance settle
             self.capture.read()
@@ -109,7 +121,10 @@ class Camera:
 
     def take(self):
         """A fresh photo as a PIL image, taken after whatever the LEDs just changed to."""
+        start = time.monotonic()
         for _ in range(SETTLE_FRAMES):
+            self.capture.grab()
+        while time.monotonic() - start < self.settle:
             self.capture.grab()
         ok, frame = self.capture.read()
         if not ok:
@@ -168,11 +183,15 @@ def open_hardware(args, progress):
         raise
 
 
-def photo(args, progress=no_progress):
-    """Light every LED at args.level and save one photo to args.out. Returns its path."""
+def photo(args, progress=no_progress, hardware=open_hardware):
+    """Light every LED at args.level and save one photo to args.out. Returns its path.
+
+    hardware(args, progress) gives the (strip, camera) to use; tools/map_remote.py
+    passes one that lights the LEDs on the Pi over SSH.
+    """
     out = args.out or os.path.join(SCAN_ROOT, 'framing.jpg')
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    strip, camera = open_hardware(args, progress)
+    strip, camera = hardware(args, progress)
     try:
         progress('Taking the photo')
         strip.show(numpy.full(li.NUM_LEDS, args.level))
@@ -183,11 +202,11 @@ def photo(args, progress=no_progress):
     return out
 
 
-def scan(args, progress=no_progress):
+def scan(args, progress=no_progress, hardware=open_hardware):
     """Photograph each LED in args.leds into the folder args.out (made up if None). Returns the folder."""
     out = args.out or os.path.join(SCAN_ROOT, datetime.datetime.now().strftime('%Y-%m-%d_%H%M'))
     os.makedirs(out, exist_ok=True)
-    strip, camera = open_hardware(args, progress)
+    strip, camera = hardware(args, progress)
     try:
         strip.show(numpy.full(li.NUM_LEDS, PHOTO_LEVEL))
         camera.take().save(os.path.join(out, 'overview.jpg'), quality=92)
@@ -209,7 +228,8 @@ def scan(args, progress=no_progress):
     info.setdefault('scans', []).append({'time': datetime.datetime.now().isoformat(timespec='seconds'),
                                          'leds': '{}-{}'.format(min(args.leds), max(args.leds)),
                                          'count': len(args.leds), 'level': args.level,
-                                         'camera': args.camera, 'exposure': args.exposure})
+                                         'camera': str(args.camera), 'exposure': args.exposure,
+                                         'from': getattr(args, 'source', 'pi')})
     with open(info_path, 'w') as fd:
         json.dump(info, fd, indent=1)
     return out
@@ -522,6 +542,12 @@ def apply_map(scan_dir, repo=REPO):
     source = os.path.join(scan_dir, 'map.py')
     if not os.path.exists(source):
         raise MapError('The latest scan has no map yet. Build it first.')
+    return install_map(source, repo)
+
+
+def install_map(source, repo=REPO):
+    """Copy the map.py at source into the repo, keeping the old one as map.py.old.
+    Returns how many LEDs it places."""
     namespace = {}
     with open(source) as fd:
         exec(compile(fd.read(), source, 'exec'), namespace)   # our own file; make sure it loads
@@ -533,6 +559,122 @@ def apply_map(scan_dir, repo=REPO):
     shutil.copyfile(source, target + '.tmp')
     os.replace(target + '.tmp', target)
     return len(namespace['index_coord_map'])
+
+
+# ---------------------------------------------------------------- mapping from another computer
+#
+# tools/map_remote.py takes the photos with a webcam on another computer (a
+# laptop or tablet) and lights the LEDs through these two commands, which it
+# runs on the Pi over SSH. `serve` reads one command a line on stdin and answers
+# each on stdout:
+#
+#   (on start)          -> ready <NUM_LEDS> <MAX_COLOR>
+#   show <hex levels>   -> ok           one byte per LED, shown white; answered once it's on the strip
+#   quit                (or end of input: the LEDs go off and the Arduino is let go)
+#   anything wrong      -> error <message>
+#
+# `receive-map` reads a map.py on stdin and puts it in place for image mode.
+
+def lights_active():
+    state = subprocess.run(['systemctl', 'is-active', 'led-strips'], capture_output=True, text=True)
+    return state.stdout.strip() == 'active'
+
+
+def set_lights(action):
+    """sudo systemctl <action> led-strips, without asking for a password."""
+    result = subprocess.run(['sudo', '-n', 'systemctl', action, 'led-strips'], capture_output=True, text=True)
+    if result.returncode:
+        raise MapError("Couldn't {} the lights ({}). Use the website's buttons, or on the Pi: "
+                       'sudo systemctl {} led-strips'.format(action, result.stderr.strip() or 'sudo failed',
+                                                            action))
+
+
+def serve(args, stdin=None, stdout=None, strip_factory=Strip):
+    """Light the LEDs as told on stdin (see above). Returns the exit status."""
+    stdin = stdin or sys.stdin
+    stdout = stdout or sys.stdout
+
+    def say(text):
+        stdout.write(text + '\n')
+        stdout.flush()
+
+    restart = False
+    try:
+        if args.stop_lights and lights_active():
+            logging.info('Stopping the lights while mapping; they start again afterwards')
+            set_lights('stop')
+            restart = True
+        try:
+            strip = strip_factory(args.port)
+        except SystemExit:      # li.Arduino exits when it can't open the serial port
+            say("error Couldn't open the Arduino on {}. Are the lights or the website's mapper "
+                'still running?'.format(args.port))
+            return 1
+        try:
+            say('ready {} {}'.format(li.NUM_LEDS, li.MAX_COLOR))
+            for line in stdin:
+                command, _, rest = line.strip().partition(' ')
+                if command == 'quit':
+                    break
+                if command != 'show':
+                    say('error Unknown command {!r}'.format(command))
+                    continue
+                try:
+                    levels = bytes.fromhex(rest)
+                except ValueError:
+                    say('error The levels are not hex')
+                    continue
+                if len(levels) != li.NUM_LEDS or max(levels) > li.MAX_COLOR:
+                    say('error Expected {} levels of 0-{}'.format(li.NUM_LEDS, li.MAX_COLOR))
+                    continue
+                strip.show(numpy.frombuffer(levels, dtype=numpy.uint8))
+                say('ok')
+        finally:
+            strip.close()
+    except MapError as e:
+        say('error ' + str(e))
+        return 1
+    except (KeyboardInterrupt, BrokenPipeError):
+        pass                    # the other computer went away; the LEDs are off already
+    finally:
+        if restart:
+            try:
+                set_lights('start')
+            except MapError as e:
+                logging.error('%s', e)
+    return 0
+
+
+def receive_map(args, stdin=None, repo=REPO):
+    """Put the map.py sent on stdin in place, and restart the lights if they're running."""
+    data = (stdin or sys.stdin.buffer).read()
+    if not data.strip() or len(data) > 1000000:
+        raise MapError('No map received')
+    tmp = os.path.join(repo, 'map.py.received')
+    with open(tmp, 'wb') as fd:
+        fd.write(data)
+    try:
+        count = install_map(tmp, repo)
+    finally:
+        os.remove(tmp)
+    message = 'Image mode now uses the new map ({} LEDs; the old one is map.py.old)'.format(count)
+    if args.restart_lights and lights_active():
+        set_lights('restart')
+        message += '. Lights restarted.'
+    elif args.restart_lights:
+        message += ". The lights aren't running; they'll use it when they start."
+    print(message)
+
+
+def _hang_up(signum, frame):
+    raise KeyboardInterrupt     # the SSH connection dropped
+
+
+def cli_serve(args):
+    signal.signal(signal.SIGTERM, _hang_up)
+    if hasattr(signal, 'SIGHUP'):
+        signal.signal(signal.SIGHUP, _hang_up)
+    sys.exit(serve(args))
 
 
 def _stop(signum, frame):
@@ -642,6 +784,16 @@ def main():
                           'or leave them dark in image mode')
     sub.add_argument('--map', help='where to write the map (default map.py in the repo)')
     sub.set_defaults(run=cli_build)
+
+    sub = commands.add_parser('serve', help='light LEDs as told on stdin, for tools/map_remote.py over SSH')
+    sub.add_argument('--port', default=li.SERIAL_PORT, help='Arduino serial port')
+    sub.add_argument('--stop-lights', action='store_true',
+                     help='stop the lights first (sudo -n) and start them again afterwards')
+    sub.set_defaults(run=cli_serve)
+
+    sub = commands.add_parser('receive-map', help='put the map.py sent on stdin in place (tools/map_remote.py)')
+    sub.add_argument('--restart-lights', action='store_true', help='restart the lights if they are running')
+    sub.set_defaults(run=receive_map)
 
     sub = commands.add_parser('web', help="run a job for the website's Mapping page (see setup/led-mapper@.service)")
     sub.add_argument('job', choices=WEB_JOBS)
