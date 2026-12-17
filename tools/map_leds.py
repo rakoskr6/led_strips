@@ -14,7 +14,7 @@ below, through setup/led-mapper@.service). By hand:
        sudo systemctl start led-strips
 
 2. Scan. Lights one LED at a time and saves a photo of each, plus photos with
-   every LED off to compare against (a few minutes for 500 LEDs):
+   every LED off to compare against (a few minutes for all of them):
 
        sudo systemctl stop led-strips
        venv/bin/python tools/map_leds.py scan
@@ -93,12 +93,14 @@ class Camera:
 
     settle: also throw frames away for at least this many seconds after a change.
     Windows keeps a few frames queued, so a fixed number of frames isn't enough there.
+    rotate: degrees to turn each photo anticlockwise, for a camera that isn't upright.
     """
 
-    def __init__(self, device, exposure=None, settle=0.0):
+    def __init__(self, device, exposure=None, settle=0.0, rotate=0):
         import cv2
         self.cv2 = cv2
         self.settle = settle
+        self.rotate = rotate
         windows = sys.platform == 'win32'
         if isinstance(device, str) and device.isdigit():
             device = int(device)
@@ -129,7 +131,8 @@ class Camera:
         ok, frame = self.capture.read()
         if not ok:
             raise MapError('The webcam stopped giving pictures')
-        return Image.fromarray(self.cv2.cvtColor(frame, self.cv2.COLOR_BGR2RGB))
+        image = Image.fromarray(self.cv2.cvtColor(frame, self.cv2.COLOR_BGR2RGB))
+        return image.rotate(self.rotate, expand=True) if self.rotate else image
 
     def close(self):
         self.capture.release()
@@ -169,6 +172,17 @@ def parse_leds(text):
     if not leds or min(leds) < 0 or max(leds) >= li.NUM_LEDS:
         raise argparse.ArgumentTypeError('LEDs go from 0 to {}'.format(li.NUM_LEDS - 1))
     return leds
+
+
+def parse_box(text):
+    """'x0,y0,x1,y1' -> (x0, y0, x1, y1), an area of the photos in pixels."""
+    try:
+        x0, y0, x1, y1 = (int(v) for v in text.split(','))
+    except ValueError:
+        raise argparse.ArgumentTypeError('an area is x0,y0,x1,y1, e.g. 0,180,95,680')
+    if x1 <= x0 or y1 <= y0 or min(x0, y0) < 0:
+        raise argparse.ArgumentTypeError('x1 and y1 must be bigger than x0 and y0')
+    return x0, y0, x1, y1
 
 
 def open_hardware(args, progress):
@@ -371,10 +385,12 @@ def write_map(path, found, guesses, hidden, size, source):
         fd.write('\n'.join(lines))
 
 
-def draw_preview(path, background, found, guesses):
+def draw_preview(path, background, found, guesses, ignore=()):
     image = background.convert('RGB')
     image = Image.blend(image, Image.new('RGB', image.size), 0.5)
     draw = ImageDraw.Draw(image)
+    for box in ignore:
+        draw.rectangle(box, outline=(255, 220, 0))
     for positions, color in ((guesses, (255, 80, 80)), (found, (80, 255, 80))):
         for led, (x, y) in positions.items():
             draw.ellipse((x - 3, y - 3, x + 3, y + 3), outline=color)
@@ -389,8 +405,13 @@ def build(args, progress=no_progress):
     """
     found, strength = {}, {}
     size = None
+    ignore = getattr(args, 'ignore', None) or []
     for led, lit, dark in load_scan(args.scan, progress):
         size = lit.shape[1], lit.shape[0]
+        if ignore:
+            lit = lit.copy()
+            for x0, y0, x1, y1 in ignore:     # nothing there counts as lighting up
+                lit[y0:y1, x0:x1] = dark[y0:y1, x0:x1]
         spot = find_spot(lit, dark)
         if spot:
             found[led] = spot[:2]
@@ -398,6 +419,9 @@ def build(args, progress=no_progress):
     if not found:
         raise MapError('No LED found in any photo. Is the camera pointed at the tree, and do the LEDs '
                        'light up in the led_*.jpg photos?')
+    for led in getattr(args, 'hide', None) or []:
+        found.pop(led, None)
+        strength.pop(led, None)
     progress('Writing the map')
     jumps = drop_jumps(found)
     hidden = set(range(li.NUM_LEDS)) - set(found)
@@ -408,7 +432,7 @@ def build(args, progress=no_progress):
     overview = os.path.join(args.scan, 'overview.jpg')
     background = Image.open(overview) if os.path.exists(overview) else Image.new('RGB', size)
     preview = os.path.join(args.scan, 'map_preview.jpg')
-    draw_preview(preview, background, found, guesses)
+    draw_preview(preview, background, found, guesses, ignore)
     median = numpy.median(list(strength.values()))
     return {
         'found': len(found),
@@ -783,6 +807,9 @@ def main():
                      help='LEDs the camera missed: guess a position from their neighbours (default), '
                           'or leave them dark in image mode')
     sub.add_argument('--map', help='where to write the map (default map.py in the repo)')
+    sub.add_argument('--hide', type=parse_leds, metavar='LEDS', help='LEDs to treat as not seen, e.g. 2-4,11 (found in the wrong place, like a reflection on something white); their position is guessed like any hidden LED')
+    sub.add_argument('--ignore', type=parse_box, action='append', metavar='X0,Y0,X1,Y1',
+                     help='an area of the photos to ignore, x0,y0,x1,y1 in pixels (a TV or a window that changes during the scan); can be given more than once')
     sub.set_defaults(run=cli_build)
 
     sub = commands.add_parser('serve', help='light LEDs as told on stdin, for tools/map_remote.py over SSH')

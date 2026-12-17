@@ -155,7 +155,7 @@ def remote_hardware(args):
     """A hardware opener for map_leds.photo/scan: the webcam here, the LEDs on the Pi."""
     def open_remote(_, progress):
         progress('Starting the webcam')
-        camera = map_leds.Camera(args.camera, args.exposure, settle=args.settle)
+        camera = map_leds.Camera(args.camera, args.exposure, settle=args.settle, rotate=args.rotate)
         try:
             progress('Connecting to the Pi ({})'.format(args.pi))
             command = ssh(args.pi, pi_command(args.pi_dir, 'serve', '--stop-lights'), args.ssh)
@@ -176,7 +176,7 @@ def cmd_cameras(args):
     found = 0
     for index in range(CAMERAS_TO_TRY):
         try:
-            camera = map_leds.Camera(str(index), args.exposure, settle=args.settle)
+            camera = map_leds.Camera(str(index), args.exposure, settle=args.settle, rotate=args.rotate)
         except MapError:
             continue
         try:
@@ -205,12 +205,12 @@ def cmd_scan(args):
     args.source = 'remote'
     out = map_leds.scan(args, map_leds.print_progress, remote_hardware(args))
     print('Took {:.0f} s. Photos in {}'.format(time.monotonic() - started, out))
-    build_here(out, args.hidden)
+    build_here(out, args.hidden, args.ignore, args.hide)
 
 
-def build_here(scan_dir, hidden):
+def build_here(scan_dir, hidden, ignore=None, hide=None):
     """Find the LEDs and write map.py into the scan folder (not this checkout's map.py)."""
-    summary = map_leds.build(argparse.Namespace(scan=scan_dir, hidden=hidden,
+    summary = map_leds.build(argparse.Namespace(scan=scan_dir, hidden=hidden, ignore=ignore, hide=hide,
                                                 map=os.path.join(scan_dir, 'map.py')),
                              map_leds.print_progress)
     map_leds.print_build(summary)
@@ -220,7 +220,7 @@ def build_here(scan_dir, hidden):
 
 
 def cmd_build(args):
-    build_here(args.scan, args.hidden)
+    build_here(args.scan, args.hidden, args.ignore, args.hide)
 
 
 def cmd_push(args):
@@ -253,11 +253,17 @@ def main():
                          help='fixed exposure (Windows: log2 of seconds, e.g. -6; default automatic)')
         sub.add_argument('--settle', type=float, default=SETTLE,
                          help='seconds to wait for a fresh frame after each change (default {})'.format(SETTLE))
+        sub.add_argument('--rotate', type=int, choices=(0, 90, 180, 270), default=0,
+                         help='turn the photos this many degrees anticlockwise, if the camera is held '
+                              'sideways or upside down (default 0)')
         if level is not None:
             sub.add_argument('--level', type=int, default=level, choices=range(1, li.MAX_COLOR + 1),
                              metavar='1-{}'.format(li.MAX_COLOR), help='LED brightness (default {})'.format(level))
 
     def hidden(sub):
+        sub.add_argument('--hide', type=map_leds.parse_leds, metavar='LEDS', help='LEDs to treat as not seen, e.g. 2-4,11 (found in the wrong place, like a reflection on something white); their position is guessed like any hidden LED')
+        sub.add_argument('--ignore', type=map_leds.parse_box, action='append', metavar='X0,Y0,X1,Y1',
+                         help='an area of the photos to ignore, x0,y0,x1,y1 in pixels (a TV or a window that changes during the scan); can be given more than once (drawn yellow in the preview)')
         sub.add_argument('--hidden', choices=('guess', 'dark'), default='guess',
                          help="LEDs the camera can't see: guess a position from their neighbours (default), "
                               'or leave them dark in image mode')

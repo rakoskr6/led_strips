@@ -209,6 +209,47 @@ class RemoteTest(unittest.TestCase):
             self.assertLessEqual(numpy.hypot(x - tx, y - ty), 1.5, led)
 
 
+class IgnoreTest(unittest.TestCase):
+
+    def test_an_ignored_area_cant_hide_the_led(self):
+        # A flickering TV is brighter than the LED, but inside the ignored area.
+        with tempfile.TemporaryDirectory() as scan:
+            rng = numpy.random.default_rng(7)
+            photo(rng=rng).save(os.path.join(scan, 'dark_000.jpg'), quality=95)
+            for led in range(6):
+                image = photo(true_position(led + 100), rng)
+                image.paste((255, 255, 255), (0, 0, 30, 30))      # the TV, lit up
+                image.save(os.path.join(scan, 'led_{:03d}.jpg'.format(led)), quality=95)
+            args = argparse.Namespace(scan=scan, hidden='dark', map=os.path.join(scan, 'map.py'),
+                                      ignore=[map_leds.parse_box('0,0,40,40')])
+            map_leds.build(args)
+            found = load_module(args.map).index_coord_map
+        self.assertEqual(sorted(found), list(range(6)))
+        for led, (x, y) in found.items():
+            tx, ty = true_position(led + 100)
+            self.assertLessEqual(numpy.hypot(x - tx, y - ty), 1.5)
+
+    def test_hidden_by_hand_are_guessed_between_neighbours(self):
+        with tempfile.TemporaryDirectory() as scan:
+            rng = numpy.random.default_rng(8)
+            photo(rng=rng).save(os.path.join(scan, 'dark_000.jpg'), quality=95)
+            for led in range(6):
+                spot = (200, 150) if led == 3 else true_position(led + 100)   # 3: a reflection
+                photo(spot, rng).save(os.path.join(scan, 'led_{:03d}.jpg'.format(led)), quality=95)
+            args = argparse.Namespace(scan=scan, hidden='guess', map=os.path.join(scan, 'map.py'), hide=[3])
+            map_leds.build(args)
+            new_map = load_module(args.map)
+        self.assertIn(3, new_map.hidden_leds)
+        expected = numpy.add(true_position(102), true_position(104)) / 2
+        self.assertLessEqual(numpy.hypot(*numpy.subtract(new_map.index_coord_map[3], expected)), 1.5)
+
+    def test_parse_box(self):
+        self.assertEqual(map_leds.parse_box('0,180,95,680'), (0, 180, 95, 680))
+        for bad in ('1,2,3', '5,5,1,9', 'a,b,c,d'):
+            with self.subTest(bad=bad), self.assertRaises(argparse.ArgumentTypeError):
+                map_leds.parse_box(bad)
+
+
 class ReceiveMapTest(unittest.TestCase):
 
     def test_puts_the_map_in_place_and_keeps_the_old_one(self):
