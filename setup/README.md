@@ -118,6 +118,11 @@ In music mode the brightness comes from the kick drum and bass on the line-in
    ~50 ms) is a kick: a flash that fades over `kick_decay_s`. The flash is as bright as the kick
    is big next to the loudest bass of the last `decay_len` frames (80% of it or more is a full
    flash), so small bumps in quiet passages don't strobe the tree.
+   **How much the bass drives the music** overrides that: the kick band's share of the whole
+   sound over the last second. At 0.5 or more (bass-driven music) every kick flashes fully; at
+   0.15 or less (a quiet intro, a ballad) kicks only flash dimly and the bass glow carries it;
+   in between, a blend. Measured Dec 2026: a bass-heavy song 0.7–0.8, a quiet intro 0.03–0.12.
+   These are constants (`BASS_SHARE_*`, `QUIET_FLASH`); `bass_meter.py` prints a recording's.
 4. The brighter of the two is shaped by `gamma` (higher = darker in between, punchier
    beats) and lifted by `min_brightness`.
 5. **Silence:** when the whole line-in (not just the bass) stays below `silence_level` for
@@ -132,7 +137,7 @@ music by roughly 50 ms.
 |---|---|---|
 | `kick_sensitivity` | 1.6 | down (1.3) if kicks are missed, up (2.0) if bass notes flash too |
 | `kick_decay_s` | 0.15 | up for longer flashes, down for sharper ones |
-| `kick_scaling` | 1.0 | down (0 = every kick a full flash, the first version's look) for more flashes |
+| `kick_scaling` | 1.0 | down (0 = every kick a full flash, the first version's look) for more flashes in music that isn't bass-driven |
 | `level_weight` | 0.6 | down to make only kicks show, up for more glow from the bass line |
 | `release_s` | 0.2 | up for a smoother glow, down for a choppier one |
 | `gamma` | 2.0 | up for more contrast, down (1.0 = linear) for a brighter in-between |

@@ -77,13 +77,14 @@ def main():
     config = settings(args.set)
     analyzer = li.BassAnalyzer(rate)
     step = max(1, int(rate / args.fps))
-    shown, envelopes, loudness = [], [], []
+    shown, envelopes, loudness, shares = [], [], [], []
     for frame, start in enumerate(range(0, len(mono) - step + 1, step)):
         kicks_before = analyzer.kicks
         brightness = li.shape_brightness(analyzer.process(mono[start:start + step], config), config)
         shown.append(brightness)
         envelopes.append(analyzer.envelope)
         loudness.append(analyzer.loudness)
+        shares.append(analyzer.bass_share)
         if not args.quiet:
             bar = '#' * int(round(brightness * BAR_WIDTH))
             kick = ' KICK' if analyzer.kicks > kicks_before else ''
@@ -103,6 +104,9 @@ def main():
     print('whole line-in (RMS): quietest {:.5f}, 1% of frames below {:.5f}, median {:.5f}  '
           '(silence_level {:.5f}: frames below it count as silence)'.format(
               loudness.min(), *numpy.percentile(loudness, [1, 50]), config['silence_level']))
+    print('bass share of the sound: 10% of frames below {:.2f}, median {:.2f}, 90% below {:.2f}  '
+          '(kicks flash dimly at {} or less, fully at {} or more)'.format(
+              *numpy.percentile(shares, [10, 50, 90]), li.BASS_SHARE_LOW, li.BASS_SHARE_HIGH))
     if args.noise:
         # Skip the first half second: the filter settling and the click as recording starts.
         settled = envelopes[int(0.5 * args.fps):]

@@ -3,6 +3,7 @@
 import glob
 import os
 import unittest
+from unittest import mock
 
 import numpy
 
@@ -194,22 +195,47 @@ class BassAnalyzerTest(unittest.TestCase):
             with self.subTest(kick_at=at):
                 self.assertEqual(max(shown[frame:frame + 3]), 1.0)
 
-    def test_small_kicks_flash_less(self):
+    def small_kicks(self, other=0.0):
+        """Kicks at 1.0-3.0 s, the ones at 2.0 and 3.0 s at 40% of the size, over a quiet bass
+        line; `other` adds that much non-bass sound (a 440 Hz and a 660 Hz note)."""
         signal = music(5, [1.0, 1.5, 2.0, 2.5, 3.0], bass=0.05)
-        for at in (2.0, 3.0):                            # two of them at 40% of the size
+        for at in (2.0, 3.0):
             i = int(at * RATE)
             m = int(0.4 * RATE)
             signal[i:i + m] -= 0.6 * kick(m)
-        shown, analyzer = run_analyzer(signal, self.config)
+        t = numpy.arange(len(signal)) / RATE
+        return signal + other * (numpy.sin(2 * numpy.pi * 440 * t) + numpy.sin(2 * numpy.pi * 660 * t))
+
+    @staticmethod
+    def peak(shown, at):
+        return max(shown[int(at * 33):int(at * 33) + 3])
+
+    def test_bass_driven_music_flashes_every_kick(self):
+        shown, analyzer = run_analyzer(self.small_kicks(), self.config)
         self.assertEqual(analyzer.kicks, 6)
-        peak = lambda at: max(shown[int(at * 33):int(at * 33) + 3])
-        for at in (1.5, 2.5):
-            self.assertEqual(peak(at), 1.0)
-        for at in (2.0, 3.0):
-            self.assertLess(peak(at), 0.3)
-        # kick_scaling 0: every kick is a full flash, as before
-        shown, _ = run_analyzer(signal, dict(self.config, kick_scaling=0))
-        self.assertEqual(peak(2.0), 1.0)
+        self.assertGreater(analyzer.bass_drive, 0.99)
+        for at in (1.5, 2.0, 2.5, 3.0):
+            self.assertEqual(self.peak(shown, at), 1.0)
+
+    def test_kicks_under_other_music_flash_dimly(self):
+        shown, analyzer = run_analyzer(self.small_kicks(other=0.5), self.config)
+        self.assertEqual(analyzer.kicks, 6)
+        self.assertLess(analyzer.bass_drive, 0.01)
+        glow = self.config['level_weight'] ** self.config['gamma']    # the bass level's most
+        for at in (1.5, 2.0, 2.5, 3.0):
+            # No flash above the bass glow (the flash is capped at QUIET_FLASH)
+            self.assertLessEqual(self.peak(shown, at), max(glow, li.QUIET_FLASH ** 2) + 1e-9)
+
+    def test_small_kicks_flash_less_when_the_bass_share_is_middling(self):
+        # Middling bass share: the bass doesn't lift or cap the flash; kick_scaling decides
+        with mock.patch.object(li, 'BASS_SHARE_HIGH', 100.0), mock.patch.object(li, 'QUIET_FLASH', 1.0):
+            shown, _ = run_analyzer(self.small_kicks(), self.config)
+            for at in (1.5, 2.5):
+                self.assertEqual(self.peak(shown, at), 1.0)
+            for at in (2.0, 3.0):
+                self.assertLess(self.peak(shown, at), 0.3)
+            shown, _ = run_analyzer(self.small_kicks(), dict(self.config, kick_scaling=0))
+            self.assertEqual(self.peak(shown, 2.0), 1.0)
 
     def test_fast_and_double_kicks_over_loud_bass(self):
         for name, kicks in [('every 250 ms', numpy.arange(1.0, 5.0, 0.25)),

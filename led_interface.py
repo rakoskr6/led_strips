@@ -93,6 +93,10 @@ KICK_AVERAGE_S = 0.5              # ...to above the average over about this long
 KICK_MIN_GAP_S = 0.1              # at most one kick per 100 ms
 KICK_ATTACK_S = 0.05              # a kick's loudest moment comes within this long of finding it
 KICK_FULL_AT = 0.8                # a kick this close to the loudest recent bass flashes fully
+BASS_SHARE_S = 1.0                # the bass's share of the whole sound, averaged over about this long:
+BASS_SHARE_LOW = 0.15             # ...at or below this, kicks only flash dimly (bass isn't driving it)
+BASS_SHARE_HIGH = 0.5             # ...at or above this, every kick flashes fully (bass-driven music)
+QUIET_FLASH = 0.3                 # the most a kick flashes when the bass share is low
 STREAM_TIMEOUT = 0.25             # seconds without audio before a frame counts as a stall
 MAX_STALLS = 2                    # restart the audio stream after more stalls than this
 
@@ -368,6 +372,10 @@ class BassAnalyzer:
         self.kicks = 0                      # kicks detected so far
         self.loudness = 0.0                 # RMS of the whole line-in over the last frame
         self.silent_s = 0.0                 # how long the line-in has been below silence_level
+        self._band_power = 0.0              # averaged over BASS_SHARE_S
+        self._all_power = 0.0
+        self.bass_share = 0.0               # kick-band RMS / whole line-in RMS
+        self.bass_drive = 0.0               # bass_share mapped to 0..1 (LOW..HIGH)
 
     def process(self, mono, config):
         """Analyse the samples that arrived since the last frame; return this frame's brightness."""
@@ -384,6 +392,13 @@ class BassAnalyzer:
                 band, self._band_state = sosfilt(self._sos, mono, zi=self._band_state)
                 power, self._env_state = lfilter(self._env_b, self._env_a, band * band,
                                                  zi=self._env_state)
+            keep = math.exp(-len(mono) / self.rate / BASS_SHARE_S)
+            self._band_power = keep * self._band_power + (1 - keep) * float(numpy.mean(band * band))
+            self._all_power = keep * self._all_power + (1 - keep) * self.loudness ** 2
+            if self._all_power > 1e-12:
+                self.bass_share = math.sqrt(self._band_power / self._all_power)
+            self.bass_drive = min(1.0, max(0.0, (self.bass_share - BASS_SHARE_LOW)
+                                                / (BASS_SHARE_HIGH - BASS_SHARE_LOW)))
             first = HOP - self._since_hop - 1
             self._since_hop = (self._since_hop + len(mono)) % HOP
             for i in range(first, len(power), HOP):
@@ -420,6 +435,10 @@ class BassAnalyzer:
             loudest = KICK_FULL_AT * max(max(self.history), self.level_envelope, envelope)
             strength = min(1.0, envelope / loudest) if loudest > 0 else 1.0
             flash = 1.0 - config['kick_scaling'] * (1.0 - strength)
+            # When bass drives the music every kick is full; when it's a small part of the
+            # sound (a quiet intro, a ballad) kicks only flash dimly and the glow carries it.
+            drive = self.bass_drive
+            flash = min(max(flash, drive), QUIET_FLASH + (1.0 - QUIET_FLASH) * drive)
             self.flash = max(self.flash, flash)
             self._frame_flash = max(self._frame_flash, self.flash)
             self._attack_left -= dt
