@@ -132,8 +132,8 @@ DEFAULT_CONFIG = {
     'adjust': 1.0,                # passed to the Pixelblazes
     'pattern_time': 10,           # seconds between colour patterns
     'wireless_music': False,      # True: Pixelblazes pulse with the music too
-    'shimmer': False,             # add random flicker
-    'use_runners': False,         # add bright moving dots
+    'shimmer': False,             # add random flicker (always on in music mode)
+    'use_runners': False,         # add bright moving dots (never over a picture)
     'num_runners': 3,
     'runner_length': 10,          # LEDs per runner
     'runner_distance': 100,       # LEDs between runners
@@ -561,13 +561,15 @@ class FrameBuilder:
                 frame = repeat_pattern(colors)
 
             speed = 2
-            if config['use_runners']:
+            # Runners would cover up a picture, so they only run over the patterns.
+            if config['use_runners'] and not image_frames:
                 speed = config['runner_speed']
                 starts = self.position + config['runner_distance'] * numpy.arange(config['num_runners'])
                 leds = (starts[:, None] + numpy.arange(config['runner_length'])[None, :]) % NUM_LEDS
                 frame.reshape(NUM_LEDS, 3)[leds.ravel()] = min(255, 2 * int(255 * brightness))
 
-            if config['shimmer']:
+            # Music mode always twinkles, patterns and pictures alike.
+            if config['shimmer'] or config['mode'] == 'music':
                 noise = numpy.repeat(self._rng.normal(0, 5, NUM_LEDS), 3)
                 frame = numpy.trunc(frame + noise)
 

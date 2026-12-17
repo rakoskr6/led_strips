@@ -33,7 +33,8 @@ class ColourTest(unittest.TestCase):
 class PatternFrameTest(unittest.TestCase):
 
     def setUp(self):
-        self.config = dict(li.DEFAULT_CONFIG)
+        # Static mode: music mode always twinkles, and these check exact colours.
+        self.config = dict(li.DEFAULT_CONFIG, mode='static')
 
     def test_every_pattern_and_option_gives_a_full_frame(self):
         builder = li.FrameBuilder(numpy.random.default_rng(0))
@@ -50,6 +51,21 @@ class PatternFrameTest(unittest.TestCase):
         builder = li.FrameBuilder()
         for count in range(1, 12):
             self.assertEqual(len(builder.build([(1, 0, 0)] * count, 1, self.config)), FRAME_LENGTH)
+
+    def test_shimmer_is_always_on_in_music_mode(self):
+        def twinkles(**settings):
+            config = dict(self.config, use_runners=False, **settings)
+            return len(set(li.FrameBuilder(numpy.random.default_rng(1)).build([(0.5, 0.5, 0.5)], 1, config))) > 1
+        self.assertTrue(twinkles(mode='music', shimmer=False))
+        self.assertTrue(twinkles(mode='static', shimmer=True))
+        self.assertFalse(twinkles(mode='static', shimmer=False))
+        self.assertFalse(twinkles(mode='pulse', shimmer=False))
+
+    def test_runners_stay_off_pictures(self):
+        config = dict(self.config, use_runners=True, num_runners=3, runner_length=4, mode='static', shimmer=False)
+        picture = [numpy.zeros(li.NUM_SUBPIXELS)]
+        self.assertEqual(max(li.FrameBuilder().build([(0, 0, 0)], 1, config, picture)), 0)
+        self.assertGreater(max(li.FrameBuilder().build([(0, 0, 0)], 1, config)), 0)   # but over patterns
 
     def test_two_colour_pattern_alternates(self):
         data = li.FrameBuilder().build([(1, 0, 0), (0, 1, 0)], 1, self.config)
@@ -88,7 +104,7 @@ class ImageTest(unittest.TestCase):
 
     def test_every_image_gives_full_frames(self):
         config = dict(li.DEFAULT_CONFIG, load_image=True, num_runners=10)
-        for path in sorted(glob.glob('images/*')):
+        for path in sorted(p for p in glob.glob('images/*') if os.path.isfile(p)):   # not images/thumbs/
             with self.subTest(path=path):
                 frames = self.images.load(path)
                 self.assertTrue(frames)
