@@ -1,8 +1,8 @@
 // LED strip firmware for the Arduino Mega: receives colours from the Pi over USB
-// serial and shows them on 500 WS2812B LEDs with FastLED.
+// serial and shows them on 348 WS2812B LEDs with FastLED.
 //
 // Protocol 2 (Nov 2026). Every message starts with START_BYTE, then a command byte:
-//   0xFF 0x00 <500 x r,g,b>   one colour per LED
+//   0xFF 0x00 <NUM_LEDS x r,g,b>   one colour per LED
 //   0xFF 0x01 <r> <g> <b>     every LED the same colour
 //   0xFF 0x02                 the built-in Christmas palette
 // Colour values must be 0-254: 0xFF only ever means "a message starts here".
@@ -21,7 +21,8 @@
 #include <FastLED.h>
 
 #define LED_PIN       8
-#define NUM_LEDS      500
+#define NUM_LEDS      348   // must match NUM_LEDS in led_interface.py
+                            // (the strip on the tree ends at LED 347, Dec 2026)
 #define LED_TYPE      WS2812B
 #define COLOR_ORDER   GRB
 #define BRIGHTNESS    255

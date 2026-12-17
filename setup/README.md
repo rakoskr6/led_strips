@@ -111,7 +111,7 @@ The Arduino Mega runs [arduino_code/led_control.ino](../arduino_code/led_control
 keeps its firmware when the Pi is rebuilt, so this is only needed to change it.
 
 **How the Pi talks to it (protocol 2, since 2026-11-30).** Every message starts with the
-byte `0xFF`, then a command (`0x00` + 1,500 colour bytes for a frame). Colours go up to 254,
+byte `0xFF`, then a command (`0x00` + 3 colour bytes per LED, 1,044 for 348 LEDs, for a frame). Colours go up to 254,
 so `0xFF` only ever means "a message starts here". After drawing each one, the Arduino
 sends back `K`, and the Pi waits for that before sending the next frame. That matters
 because the Arduino loses any byte that arrives while it's drawing (about 15 ms with

@@ -3,7 +3,7 @@ Lights that will dance to the music for Christmas!
 
 A Raspberry Pi listens to music through an Audio Injector sound card, turns the
 loudness of the bass into brightness, and streams colours over USB to an
-Arduino Mega that drives 500 WS2812B LEDs. Pixelblaze controllers on the
+Arduino Mega that drives 348 WS2812B LEDs. Pixelblaze controllers on the
 network can follow along.
 
 ## Files

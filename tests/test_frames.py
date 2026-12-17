@@ -60,12 +60,13 @@ class PatternFrameTest(unittest.TestCase):
         config = dict(self.config, use_runners=True, num_runners=2, runner_length=3,
                       runner_distance=100, runner_speed=1)
         builder = li.FrameBuilder()
-        builder.position = 498
+        last = li.NUM_LEDS - 1
+        builder.position = last - 1
         data = builder.build([(0, 0, 0)], 0.5, config)
         lit = [i for i in range(li.NUM_LEDS) if data[3 * i]]
-        self.assertEqual(lit, [0, 98, 99, 100, 498, 499])
-        self.assertEqual(data[3 * 498], min(li.MAX_COLOR, 2 * int(255 * 0.5)))
-        self.assertEqual(builder.position, 499)
+        self.assertEqual(lit, [0, 98, 99, 100, last - 1, last])     # the first runner wraps round
+        self.assertEqual(data[3 * (last - 1)], min(li.MAX_COLOR, 2 * int(255 * 0.5)))
+        self.assertEqual(builder.position, last)
 
     def test_pulse_is_a_triangle_wave(self):
         values = [round(li.pulse_brightness(p, 10), 2) for p in range(11)]

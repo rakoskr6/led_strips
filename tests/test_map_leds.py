@@ -21,13 +21,14 @@ import led_interface as li  # noqa: E402
 import map_leds  # noqa: E402
 
 SIZE = (240, 180)
-HIDDEN = set(range(200, 230)) | {0, 1, 499}     # behind the tree: never light up in the photos
+HIDDEN = set(range(200, 230)) | {0, 1, li.NUM_LEDS - 1}     # behind the tree: never light up in the photos
 REFLECTION = 300                                 # shows up far away from its neighbours
 
 
 def true_position(led):
-    """LEDs wound around a cone: narrow at the top, wide at the bottom."""
-    t = led / li.NUM_LEDS
+    """LEDs wound around a cone: narrow at the top, wide at the bottom (the same cone
+    whatever NUM_LEDS is, so the spacing the reflection test relies on stays put)."""
+    t = led / 500
     return 120 + (10 + 90 * t) * numpy.sin(t * 40), 10 + 160 * t
 
 
@@ -107,7 +108,7 @@ class BuildTest(unittest.TestCase):
         self.assertLess(numpy.hypot(x - true_position(REFLECTION)[0], y - true_position(REFLECTION)[1]), 5)
         # Ends of the strip take the nearest seen LED's spot.
         self.assertEqual(self.map.index_coord_map[0], self.map.index_coord_map[2])
-        self.assertEqual(self.map.index_coord_map[499], self.map.index_coord_map[498])
+        self.assertEqual(self.map.index_coord_map[li.NUM_LEDS - 1], self.map.index_coord_map[li.NUM_LEDS - 2])
 
     def test_dark_leaves_hidden_leds_out(self):
         path = os.path.join(self.tmp.name, 'map_dark.py')
@@ -208,7 +209,7 @@ class HelpersTest(unittest.TestCase):
     def test_parse_leds(self):
         self.assertEqual(map_leds.parse_leds('3,10-12'), [3, 10, 11, 12])
         with self.assertRaises(argparse.ArgumentTypeError):
-            map_leds.parse_leds('0-500')
+            map_leds.parse_leds('0-{}'.format(li.NUM_LEDS))
 
     def test_ranges(self):
         self.assertEqual(map_leds.ranges([1, 2, 3, 7, 9, 10]), '1-3, 7, 9-10')
